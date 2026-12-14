@@ -14,6 +14,14 @@ const TABLE = process.env.AUTO_BUY_TABLE || 'auto_buy_pool';
 const WORKERS = Math.max(1, Number(process.env.AUTO_BUY_WORKERS || 2));
 // Hạn claim trial theo từng provider (ngày). VM/VS: cửa sổ 15 ngày từ đăng ký.
 // UMO: dùng hạn instance nếu biết, nếu không thì TTL mặc định.
+// Tuổi tối thiểu trước khi account được phát ra (giây)
+const MIN_AGE_SECONDS = {
+  vm: Number(process.env.MIN_AGE_VM_SECONDS || 600), // 10 phút
+  vs: Number(process.env.MIN_AGE_VS_SECONDS || 5),
+  umo: Number(process.env.MIN_AGE_UMO_SECONDS || 5),
+};
+const MIN_REMAINING_SECONDS = Number(process.env.MIN_REMAINING_SECONDS || 300); // còn >5 phút
+
 const TTL_DAYS = {
   vm: Number(process.env.POOL_TTL_VM_DAYS || 15),
   vs: Number(process.env.POOL_TTL_VS_DAYS || 15),
@@ -364,10 +372,6 @@ async function handleReg(req, res, provider) {
   }
 }
 
-app.get('/reg_vm', requireKey, (req, res) => handleReg(req, res, 'vm'));
-app.get('/reg_vs', requireKey, (req, res) => handleReg(req, res, 'vs'));
-app.get('/reg_umo', requireKey, (req, res) => handleReg(req, res, 'umo'));
-
 app.post(['/auto-reg', '/reg'], requireKey, (req, res) => {
   const { provider, count = 1 } = req.body || {};
   try {
@@ -386,23 +390,58 @@ app.get('/auto-reg/:id', requireKey, (req, res) => {
   res.json({ ok: true, ...job, tail });
 });
 
-app.get('/register', requireKey, async (req, res) => {
-  const provider = String(req.query.provider || '').trim();
-  const where = provider ? `provider=$1 AND (status='ready' OR status IS NULL)` : `(status='ready' OR status IS NULL)`;
-  const params = provider ? [provider] : [];
+async function takeFromPool(provider) {
+  const minAge = provider ? (MIN_AGE_SECONDS[provider] ?? 5) : 5;
+  const where = provider
+    ? `provider=$1 AND (status='ready' OR status IS NULL)`
+    : `(status='ready' OR status IS NULL)`;
+  const params = provider ? [provider, minAge, MIN_REMAINING_SECONDS] : [minAge, MIN_REMAINING_SECONDS];
+  const ageIdx = provider ? 2 : 1;
+  const remIdx = provider ? 3 : 2;
   const { rows } = await pool.query(
     `WITH picked AS (
-       SELECT id FROM ${TABLE} WHERE ${where} ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED
+       SELECT id FROM ${TABLE}
+       WHERE ${where}
+         AND created_at <= NOW() - (($${ageIdx}::int) || ' seconds')::interval
+         AND (expires_at IS NULL OR expires_at >= NOW() + (($${remIdx}::int) || ' seconds')::interval)
+       ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      UPDATE ${TABLE} t SET taken_at=NOW(), status='taken' FROM picked p WHERE t.id=p.id
-     RETURNING t.provider, t.email, t.password, t.user_id, t.token, t.instance_code, t.spu_name`,
+     RETURNING t.provider, t.email, t.password, t.user_id, t.token, t.instance_code, t.spu_name, t.expires_at`,
     params,
   );
-  const row = rows[0];
-  if (!row) return res.status(503).json({ ok: false, error: 'pool rỗng' });
+  return rows[0] || null;
+}
+
+function formatAccount(row) {
   const pair = [row.email, row.password || row.user_id, row.token].filter(Boolean).join('|');
-  res.type('text/plain').send(pair + '\n');
+  return pair + '\n';
+}
+
+app.get('/register', requireKey, async (req, res) => {
+  const provider = String(req.query.provider || '').trim() || null;
+  const row = await takeFromPool(provider);
+  if (!row) return res.status(503).json({ ok: false, error: 'chưa có account đủ điều kiện (tuổi tối thiểu / còn hạn >5p)' });
+  res.type('text/plain').send(formatAccount(row));
 });
+
+app.get(['/reg_vm', '/reg_vs', '/reg_umo'], requireKey, async (req, res) => {
+  const provider = req.path.replace('/reg_', '');
+  const row = await takeFromPool(provider);
+  if (!row) return res.status(503).json({ ok: false, error: `pool ${provider} chưa có account đủ điều kiện` });
+  res.type('text/plain').send(formatAccount(row));
+});
+
+// Tạo account chạy nền liên tục (không phải theo yêu cầu)
+if (process.env.AUTO_REG_LOOP === '1') {
+  for (const provider of Object.keys(REG_JOBS)) {
+    const target = Number(process.env[`AUTO_REG_TARGET_${provider.toUpperCase()}`] || 10);
+    try {
+      const l = startRegLoop({ provider, target, batch: 1, intervalMs: Number(process.env.AUTO_REG_INTERVAL_MS || 60000) });
+      console.log(`[autobuy] auto-reg loop ${provider}: target=${target} id=${l.id}`);
+    } catch (e) { console.log(`[autobuy] auto-reg ${provider} lỗi: ${e.message}`); }
+  }
+}
 
 const cleanupTimer = setInterval(() => cleanupPool().catch(() => {}), CLEANUP_MS);
 cleanupTimer.unref?.();
