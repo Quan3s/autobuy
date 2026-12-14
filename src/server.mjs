@@ -7,13 +7,20 @@ import pg from 'pg';
 const DEFAULT_DB = 'postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS';
 const DEFAULT_KEY = 'sk-asynctas';
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.AUTO_BUY_PORT || process.env.PORT || 3000);
 const API_KEY = process.env.API_KEY || process.env.API_KEYS || DEFAULT_KEY;
 const DATABASE_URL = process.env.DATABASE_URL || DEFAULT_DB;
 const TABLE = process.env.AUTO_BUY_TABLE || 'auto_buy_pool';
 const WORKERS = Math.max(1, Number(process.env.AUTO_BUY_WORKERS || 2));
+// Hạn claim trial theo từng provider (ngày). VM/VS: cửa sổ 15 ngày từ đăng ký.
+// UMO: dùng hạn instance nếu biết, nếu không thì TTL mặc định.
+const TTL_DAYS = {
+  vm: Number(process.env.POOL_TTL_VM_DAYS || 15),
+  vs: Number(process.env.POOL_TTL_VS_DAYS || 15),
+  umo: Number(process.env.POOL_TTL_UMO_DAYS || 7),
+};
+const CLEANUP_MS = Number(process.env.POOL_CLEANUP_MS || 10 * 60_000);
 
-// Provider -> service claim URL + key
 const PROVIDERS = {
   vm: {
     name: 'VMOS Cloud',
@@ -38,19 +45,29 @@ const PROVIDERS = {
   },
 };
 
-// Auto-reg: chạy tool đăng ký của từng provider ở local
+// Tool đăng ký của từng provider (chạy nền, import account vào pool)
 const PROJECTS = {
   vm: process.env.VM_DIR || '/app/vmos',
   vs: process.env.VS_DIR || '/app/vsphone',
   umo: process.env.UMO_DIR || '/app/umo',
 };
-const REG_CMDS = {
-  vm: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && xvfb-run -a node trial-buff.mjs --count {count}`,
-  vs: process.env.REG_VS_CMD || `cd ${PROJECTS.vs} && xvfb-run -a node src/index.js --service vsphone --count {count}`,
-  umo: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool`,
+const REG_JOBS = {
+  vm: {
+    cmd: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && xvfb-run -a node trial-buff.mjs --count {count} --out {out}`,
+    out: () => process.env.REG_VM_OUT || '/tmp/autobuy-vm.txt',
+    parse: 'email|password',
+  },
+  vs: {
+    cmd: process.env.REG_VS_CMD || `cd ${PROJECTS.vs} && xvfb-run -a node src/index.js --service vsphone --count {count}`,
+    out: () => process.env.REG_VS_OUT || `${PROJECTS.vs}/output/accounts.txt`,
+    parse: 'email|password',
+  },
+  umo: {
+    cmd: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool --out {out}`,
+    out: () => process.env.REG_UMO_OUT || '/tmp/autobuy-umo.txt',
+    parse: 'email|userId|token',
+  },
 };
-const regJobs = new Map();
-let regSeq = 0;
 
 const app = express();
 app.disable('x-powered-by');
@@ -61,6 +78,7 @@ await pool.query(`CREATE TABLE IF NOT EXISTS ${TABLE} (
   id BIGSERIAL PRIMARY KEY,
   provider TEXT NOT NULL,
   email TEXT NOT NULL,
+  password TEXT,
   user_id TEXT,
   token TEXT,
   instance_code TEXT,
@@ -71,6 +89,14 @@ await pool.query(`CREATE TABLE IF NOT EXISTS ${TABLE} (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (provider, email)
 )`);
+for (const ddl of [
+  'ADD COLUMN IF NOT EXISTS password TEXT',
+  'ADD COLUMN IF NOT EXISTS instance_code TEXT',
+  'ADD COLUMN IF NOT EXISTS spu_name TEXT',
+  'ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ',
+  'ADD COLUMN IF NOT EXISTS taken_at TIMESTAMPTZ',
+  "ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ready'",
+]) await pool.query(`ALTER TABLE ${TABLE} ${ddl}`);
 
 // ---- hàng đợi đa luồng ----
 const queue = [];
@@ -90,12 +116,18 @@ function enqueue(task) {
 }
 
 function requireKey(req, res, next) {
-  const key = String(req.headers['x-api-key'] || req.query.apikey || '');
+  const key = String(req.headers['x-api-key'] || req.query.apikey || req.query.token || '');
   if (key !== API_KEY) return res.status(401).json({ ok: false, error: 'invalid api key' });
   next();
 }
 
-async function claimVia(provider, account, opts = {}, log = () => {}) {
+function parseAccount(body = {}) {
+  if (body.account) return String(body.account);
+  if (body.email && body.password) return `${body.email}|${body.password}`;
+  return '';
+}
+
+async function claimVia(provider, account, opts = {}) {
   const cfg = PROVIDERS[provider];
   if (!cfg) throw new Error(`provider không hợp lệ: ${provider} (vm|vs|umo)`);
   const res = await fetch(cfg.url + cfg.path, {
@@ -112,13 +144,84 @@ async function claimVia(provider, account, opts = {}, log = () => {}) {
 
 async function savePool(rec) {
   await pool.query(
-    `INSERT INTO ${TABLE} (provider, email, user_id, token, instance_code, spu_name, expires_at, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,'ready')
+    `INSERT INTO ${TABLE} (provider, email, password, user_id, token, instance_code, spu_name, expires_at, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ready')
      ON CONFLICT (provider, email) DO UPDATE SET
-       user_id=EXCLUDED.user_id, token=EXCLUDED.token, instance_code=EXCLUDED.instance_code,
-       spu_name=EXCLUDED.spu_name, expires_at=EXCLUDED.expires_at, status='ready', taken_at=NULL`,
-    [rec.provider, rec.email, rec.userId || null, rec.token || null, rec.instanceCode || null, rec.spuName || null, rec.expiresAt || null],
+       password=COALESCE(EXCLUDED.password, ${TABLE}.password),
+       user_id=COALESCE(EXCLUDED.user_id, ${TABLE}.user_id),
+       token=COALESCE(EXCLUDED.token, ${TABLE}.token),
+       instance_code=COALESCE(EXCLUDED.instance_code, ${TABLE}.instance_code),
+       spu_name=COALESCE(EXCLUDED.spu_name, ${TABLE}.spu_name),
+       expires_at=COALESCE(EXCLUDED.expires_at, ${TABLE}.expires_at),
+       status='ready', taken_at=NULL`,
+    [rec.provider, rec.email, rec.password || null, rec.userId || null, rec.token || null, rec.instanceCode || null, rec.spuName || null, rec.expiresAt || null],
   );
+}
+
+async function cleanupPool() {
+  const { rowCount } = await pool.query(
+    `DELETE FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at < NOW()`,
+  );
+  if (rowCount) console.log(`[autobuy] cleanup: xoá ${rowCount} account hết hạn`);
+  return rowCount;
+}
+
+// ---- auto-reg jobs (chạy nền, import vào pool) ----
+const regJobs = new Map();
+let regSeq = 0;
+
+async function importAccounts(provider, file, fromLine) {
+  const cfg = REG_JOBS[provider];
+  if (!fs.existsSync(file)) return 0;
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).slice(fromLine);
+  let added = 0;
+  for (const line of lines) {
+    const v = line.trim();
+    if (!v || v.startsWith('#')) continue;
+    const parts = v.split('|');
+    const email = (parts[0] || '').trim();
+    if (!email.includes('@')) continue;
+    const rec = { provider, email };
+    if (cfg.parse === 'email|userId|token') {
+      rec.userId = parts[1] || null;
+      rec.token = parts[2] || null;
+      rec.instanceCode = parts[3] || null;
+      rec.spuName = parts[4] || null;
+      if (parts[5]) rec.expiresAt = parts[5];
+    } else {
+      rec.password = parts[1] || null;
+      rec.token = parts[2] || null;
+    }
+    if (!rec.expiresAt) {
+      const days = TTL_DAYS[provider] || 7;
+      rec.expiresAt = new Date(Date.now() + days * 86400_000).toISOString();
+    }
+    try { await savePool(rec); added++; } catch { /* bỏ qua dòng lỗi */ }
+  }
+  return added;
+}
+
+function startRegJob(provider, count = 1) {
+  const cfg = REG_JOBS[provider];
+  if (!cfg) throw new Error('provider không hợp lệ (vm|vs|umo)');
+  const out = cfg.out();
+  const fromLine = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split(/\r?\n/).length - 1 : 0;
+  const cmd = cfg.cmd.replace(/\{count\}/g, String(count)).replace(/\{out\}/g, out);
+  const id = `${++regSeq}-${Date.now()}`;
+  const logFile = `/tmp/autobuy-reg-${id}.log`;
+  const fd = fs.openSync(logFile, 'a');
+  const child = spawn('bash', ['-lc', cmd], { detached: true, stdio: ['ignore', fd, fd] });
+  child.unref();
+  const job = { id, provider, count, cmd, out, fromLine, status: 'running', pid: child.pid, startedAt: Date.now(), logFile, added: 0 };
+  regJobs.set(id, job);
+  child.on('exit', async (code) => {
+    job.status = code === 0 ? 'done' : 'failed';
+    job.exitCode = code;
+    job.finishedAt = Date.now();
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+    try { job.added = await importAccounts(provider, out, fromLine); } catch (e) { job.importError = e.message; }
+  });
+  return job;
 }
 
 app.get('/api', (_req, res) => {
@@ -127,9 +230,11 @@ app.get('/api', (_req, res) => {
     service: 'autobuy',
     providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, v.name])),
     endpoints: {
-      'POST /claim': '{provider:"vm|vs|umo", account:"email|password"}',
-      'POST /auto-reg': '{provider:"vm|vs|umo", count:1} -> job id',
-      'GET /auto-reg/:id': 'trạng thái + log',
+      'GET /buy_device?token=&provider=&account=': 'claim 1 máy',
+      'POST /claim': '{provider, account}',
+      'GET /reg_vm|/reg_vs|/reg_umo?token=&count=': 'reg nền -> pool',
+      'POST /auto-reg': '{provider, count}',
+      'GET /auto-reg/:id': 'job status + log',
       'GET /register?provider=': 'lấy account khỏi pool',
       'GET /health': 'trạng thái',
     },
@@ -138,43 +243,59 @@ app.get('/api', (_req, res) => {
 
 app.get('/health', async (_req, res) => {
   const { rows } = await pool.query(`SELECT provider, COUNT(*)::int AS ready FROM ${TABLE} WHERE status='ready' GROUP BY provider`);
-  res.json({ ok: true, active, queued: queue.length, workers: WORKERS, pool: rows });
+  const exp = await pool.query(`SELECT COUNT(*)::int AS expired FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at < NOW()`);
+  res.json({ ok: true, active, queued: queue.length, workers: WORKERS, pool: rows, expired: exp.rows[0]?.expired || 0, ttlDays: TTL_DAYS });
 });
 
-app.post(['/claim', '/claim-trial', '/buy-cloud'], requireKey, async (req, res) => {
-  const { provider, account, ...opts } = req.body || {};
-  if (!provider || !account) return res.status(400).json({ ok: false, error: 'cần {provider, account}' });
+app.post('/cleanup', requireKey, async (_req, res) => {
+  try { res.json({ ok: true, deleted: await cleanupPool() }); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// ---- buy device ----
+async function handleClaim(req, res) {
+  const src = { ...(req.query || {}), ...(req.body || {}) };
+  const provider = src.provider;
+  const account = parseAccount(src);
+  if (!provider || !account) return res.status(400).json({ ok: false, error: 'cần provider và account (email|password)' });
   try {
-    const result = await enqueue(() => claimVia(provider, account, opts, console.log));
+    const result = await enqueue(() => claimVia(provider, account, { claimProxies: src.claimProxies }));
     if (result.ok && result.claimed) {
-      const [email] = String(account).split('|');
+      const [email] = account.split('|');
       await savePool({ provider, email, userId: result.auth?.userId, instanceCode: result.instanceCode, spuName: result.spuName }).catch(() => {});
     }
     return res.json(result);
   } catch (e) {
     return res.status(500).json({ ok: false, provider, error: e.message });
   }
-});
+}
+
+app.post(['/claim', '/claim-trial', '/buy-cloud'], requireKey, handleClaim);
+app.get('/buy_device', requireKey, handleClaim);
+
+// ---- register ----
+async function handleReg(req, res, provider) {
+  const count = Math.max(1, Number(req.query.count || req.body?.count || 1));
+  try {
+    const job = startRegJob(provider, count);
+    return res.json({ ok: true, id: job.id, provider, count, status: job.status, log: job.logFile });
+  } catch (e) {
+    return res.status(500).json({ ok: false, provider, error: e.message });
+  }
+}
+
+app.get('/reg_vm', requireKey, (req, res) => handleReg(req, res, 'vm'));
+app.get('/reg_vs', requireKey, (req, res) => handleReg(req, res, 'vs'));
+app.get('/reg_umo', requireKey, (req, res) => handleReg(req, res, 'umo'));
 
 app.post(['/auto-reg', '/reg'], requireKey, (req, res) => {
   const { provider, count = 1 } = req.body || {};
-  const tpl = REG_CMDS[provider];
-  if (!tpl) return res.status(400).json({ ok: false, error: 'provider không hợp lệ (vm|vs|umo)' });
-  const cmd = String(tpl).replace(/\{count\}/g, String(Math.max(1, Number(count) || 1)));
-  const id = `${++regSeq}-${Date.now()}`;
-  const logFile = `/tmp/autobuy-reg-${id}.log`;
-  const fd = fs.openSync(logFile, 'a');
-  const child = spawn('bash', ['-lc', cmd], { detached: true, stdio: ['ignore', fd, fd] });
-  child.unref();
-  const job = { id, provider, count: Number(count) || 1, cmd, status: 'running', pid: child.pid, startedAt: Date.now(), logFile };
-  regJobs.set(id, job);
-  child.on('exit', (code) => {
-    job.status = code === 0 ? 'done' : 'failed';
-    job.exitCode = code;
-    job.finishedAt = Date.now();
-    try { fs.closeSync(fd); } catch { /* ignore */ }
-  });
-  res.json({ ok: true, id, provider, status: 'running', log: logFile });
+  try {
+    const job = startRegJob(provider, Number(count) || 1);
+    return res.json({ ok: true, id: job.id, provider, status: job.status, log: job.logFile });
+  } catch (e) {
+    return res.status(400).json({ ok: false, error: e.message });
+  }
 });
 
 app.get('/auto-reg/:id', requireKey, (req, res) => {
@@ -194,13 +315,17 @@ app.get('/register', requireKey, async (req, res) => {
        SELECT id FROM ${TABLE} WHERE ${where} ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      UPDATE ${TABLE} t SET taken_at=NOW(), status='taken' FROM picked p WHERE t.id=p.id
-     RETURNING t.provider, t.email, t.user_id, t.token, t.instance_code, t.spu_name`,
+     RETURNING t.provider, t.email, t.password, t.user_id, t.token, t.instance_code, t.spu_name`,
     params,
   );
   const row = rows[0];
   if (!row) return res.status(503).json({ ok: false, error: 'pool rỗng' });
-  res.type('text/plain').send(`${row.email}|${row.user_id}|${row.token}\n`);
+  const pair = [row.email, row.password || row.user_id, row.token].filter(Boolean).join('|');
+  res.type('text/plain').send(pair + '\n');
 });
+
+const cleanupTimer = setInterval(() => cleanupPool().catch(() => {}), CLEANUP_MS);
+cleanupTimer.unref?.();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[autobuy] listening 0.0.0.0:${PORT}`);

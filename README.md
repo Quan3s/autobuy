@@ -62,6 +62,35 @@ curl -H "x-api-key: sk-asynctas" "http://localhost:3000/register?provider=umo"
 
 Trả `email|userId|token`, đánh dấu `taken`. `GET /health` xem số lượng ready theo provider.
 
+## Endpoint kiểu hanaminikata
+
+```bash
+# buy device (claim)
+curl "http://localhost:3000/buy_device?token=sk-asynctas&provider=umo&account=email|password"
+
+# auto reg nền -> pool
+curl "http://localhost:3000/reg_vm?token=sk-asynctas&count=1"
+curl "http://localhost:3000/reg_vs?token=sk-asynctas&count=1"
+curl "http://localhost:3000/reg_umo?token=sk-asynctas&count=1"
+# xem job
+curl "http://localhost:3000/auto-reg/<id>?token=sk-asynctas"
+```
+
+`token` = API key (`sk-asynctas` mặc định), dùng được thay header `x-api-key`.
+
+## Hạn trial & cleanup pool
+
+- `expires_at` được lưu khi biết: UMO lấy hạn instance thật (`expTime`), còn lại dùng TTL theo provider.
+- TTL mặc định: `POOL_TTL_VM_DAYS=15`, `POOL_TTL_VS_DAYS=15`, `POOL_TTL_UMO_DAYS=7`.
+- Server tự xoá account hết hạn mỗi `POOL_CLEANUP_MS` (mặc định 10 phút), hoặc gọi:
+
+```bash
+curl -X POST -H "x-api-key: sk-asynctas" http://localhost:3000/cleanup
+# {"ok":true,"deleted":1}
+```
+
+- `GET /health` hiển thị `expired` và `ttlDays`.
+
 ## Kiến trúc
 
 Gateway gọi các service claim riêng (chạy cùng máy hoặc khác máy):
