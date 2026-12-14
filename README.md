@@ -13,6 +13,19 @@ npm start        # mặc định port 3000
 - DB mặc định: `postgresql://1fwco54i3d1iphqi.postgres:...@...tidbcloud.com:5432/pASYNCTAS`
 - Số worker: `AUTO_BUY_WORKERS` (mặc định 2)
 
+## One-command (A-Z)
+
+```bash
+bash start.sh          # cài đặt + start tất cả + in status
+bash start.sh install  # chỉ cài
+bash start.sh start    # chỉ start
+bash start.sh status
+bash start.sh stop
+bash start.sh logs umo
+```
+
+`start.sh` tự: cài Node nếu thiếu (mise → apt → nodesource), clone các repo ctvm/ctvs/umo/vsphone/VMOS nếu chưa có, `npm install` (fallback dùng node_modules sẵn có), start từng service + gateway, health-check và **bỏ qua service lỗi** thay vì dừng. Đường dẫn/log cấu hình qua `AUTO_BUY_BASE`, `AUTO_BUY_LOG`, `AUTO_BUY_PORT`.
+
 ## API
 
 ### Claim
@@ -27,6 +40,19 @@ curl -X POST http://localhost:3000/claim \
 `provider`: `vm` | `vs` | `umo`.
 
 Response kèm `provider`, `service`, và kết quả claim của service tương ứng. Nếu claim thành công và có `auth.userId` thì tự lưu pool.
+
+### Auto register
+
+```bash
+curl -X POST http://localhost:3000/auto-reg \
+  -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
+  -d '{"provider":"umo","count":1}'
+# -> {"ok":true,"id":"1-...","status":"running","log":"/tmp/autobuy-reg-....log"}
+
+curl -H "x-api-key: sk-asynctas" http://localhost:3000/auto-reg/<id>
+```
+
+Chạy tool reg local của từng provider (`REG_VM_CMD`, `REG_VS_CMD`, `REG_UMO_CMD` – có mặc định trỏ `VM_DIR`/`VS_DIR`/`UMO_DIR`).
 
 ### Pool
 

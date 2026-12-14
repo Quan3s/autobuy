@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import pg from 'pg';
 
 const DEFAULT_DB = 'postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS';
@@ -35,6 +37,20 @@ const PROVIDERS = {
     body: (account) => ({ account }),
   },
 };
+
+// Auto-reg: chạy tool đăng ký của từng provider ở local
+const PROJECTS = {
+  vm: process.env.VM_DIR || '/app/vmos',
+  vs: process.env.VS_DIR || '/app/vsphone',
+  umo: process.env.UMO_DIR || '/app/umo',
+};
+const REG_CMDS = {
+  vm: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && xvfb-run -a node trial-buff.mjs --count {count}`,
+  vs: process.env.REG_VS_CMD || `cd ${PROJECTS.vs} && xvfb-run -a node src/index.js --service vsphone --count {count}`,
+  umo: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool`,
+};
+const regJobs = new Map();
+let regSeq = 0;
 
 const app = express();
 app.disable('x-powered-by');
@@ -112,6 +128,8 @@ app.get('/api', (_req, res) => {
     providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, v.name])),
     endpoints: {
       'POST /claim': '{provider:"vm|vs|umo", account:"email|password"}',
+      'POST /auto-reg': '{provider:"vm|vs|umo", count:1} -> job id',
+      'GET /auto-reg/:id': 'trạng thái + log',
       'GET /register?provider=': 'lấy account khỏi pool',
       'GET /health': 'trạng thái',
     },
@@ -136,6 +154,35 @@ app.post(['/claim', '/claim-trial', '/buy-cloud'], requireKey, async (req, res) 
   } catch (e) {
     return res.status(500).json({ ok: false, provider, error: e.message });
   }
+});
+
+app.post(['/auto-reg', '/reg'], requireKey, (req, res) => {
+  const { provider, count = 1 } = req.body || {};
+  const tpl = REG_CMDS[provider];
+  if (!tpl) return res.status(400).json({ ok: false, error: 'provider không hợp lệ (vm|vs|umo)' });
+  const cmd = String(tpl).replace(/\{count\}/g, String(Math.max(1, Number(count) || 1)));
+  const id = `${++regSeq}-${Date.now()}`;
+  const logFile = `/tmp/autobuy-reg-${id}.log`;
+  const fd = fs.openSync(logFile, 'a');
+  const child = spawn('bash', ['-lc', cmd], { detached: true, stdio: ['ignore', fd, fd] });
+  child.unref();
+  const job = { id, provider, count: Number(count) || 1, cmd, status: 'running', pid: child.pid, startedAt: Date.now(), logFile };
+  regJobs.set(id, job);
+  child.on('exit', (code) => {
+    job.status = code === 0 ? 'done' : 'failed';
+    job.exitCode = code;
+    job.finishedAt = Date.now();
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+  });
+  res.json({ ok: true, id, provider, status: 'running', log: logFile });
+});
+
+app.get('/auto-reg/:id', requireKey, (req, res) => {
+  const job = regJobs.get(req.params.id);
+  if (!job) return res.status(404).json({ ok: false, error: 'job không tồn tại' });
+  let tail = '';
+  try { tail = fs.readFileSync(job.logFile, 'utf8').slice(-4000); } catch { /* ignore */ }
+  res.json({ ok: true, ...job, tail });
 });
 
 app.get('/register', requireKey, async (req, res) => {
