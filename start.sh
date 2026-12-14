@@ -211,7 +211,9 @@ stop_all() {
 
 status_all() {
   local tu; tu="$(tunnel_url)"
-  [ -n "$tu" ] && echo "🔗 tunnel: $tu"
+  if [ -n "$tu" ] && pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" >/dev/null 2>&1; then
+    echo "🔗 tunnel: $tu"
+  fi
   for pair in "autobuy:$PORT" "ctvm:$VM_PORT" "ctvs:$VS_PORT" "umo:$UMO_PORT"; do
     local n="${pair%%:*}" p="${pair##*:}"
     if is_up "$p"; then echo "✅ $n :$p"; else echo "❌ $n :$p"; fi
