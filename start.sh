@@ -100,7 +100,7 @@ install_all() {
   ensure_repo "ctvs"   "https://github.com/Quan3s/ctvs.git"   "$BASE/ctvs"
   ensure_repo "umo"    "https://github.com/Quan3s/umo.git"    "$BASE/umo"
   ensure_repo "vsphone" "https://github.com/Quan3s/vsphone.git" "$BASE/vsphone"
-  ensure_repo "VMOS"   "https://github.com/Quan3s/VMOS.git"   "$BASE/vmos-reg" "--branch feat/claim-trial-api"
+  ensure_repo "VMOS"   "https://github.com/Quan3s/VMOS.git"   "$BASE/vmos" "--branch feat/claim-trial-api"
   for d in "$ROOT" "$BASE/ctvm" "$BASE/ctvs" "$BASE/umo" "$BASE/vsphone"; do
     [ -d "$d" ] && install_deps "$d"
   done

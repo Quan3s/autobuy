@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 
@@ -54,10 +56,12 @@ const PROVIDERS = {
 };
 
 // Tool đăng ký của từng provider (chạy nền, import account vào pool)
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BASE_DIR = process.env.AUTO_BUY_BASE || path.resolve(__dirname, '..', '..');
 const PROJECTS = {
-  vm: process.env.VM_DIR || '/app/vmos',
-  vs: process.env.VS_DIR || '/app/vsphone',
-  umo: process.env.UMO_DIR || '/app/umo',
+  vm: process.env.VM_DIR || path.join(BASE_DIR, 'vmos'),
+  vs: process.env.VS_DIR || path.join(BASE_DIR, 'vsphone'),
+  umo: process.env.UMO_DIR || path.join(BASE_DIR, 'umo'),
 };
 const REG_JOBS = {
   vm: {
