@@ -16,14 +16,26 @@ BASE="${AUTO_BUY_BASE:-/app}"
 LOGDIR="${AUTO_BUY_LOG:-/tmp/autobuy}"
 mkdir -p "$LOGDIR"
 
-# flags: --tunnel
-TUNNEL=0
+# flags:
+#   --tunnel            cloudflare quick tunnel
+#   --tunnel <token>    ngrok (authtoken)
+#   --ts <tskey>        tailscale funnel (auth key)
+TUNNEL_MODE=""
+TUNNEL_TOKEN=""
+TS_KEY=""
 ARGS=()
-for a in "$@"; do
-  case "$a" in
-    --tunnel) TUNNEL=1 ;;
-    *) ARGS+=("$a") ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tunnel)
+      TUNNEL_MODE="quick"
+      if [ -n "${2:-}" ] && [ "${2#-}" = "${2:-}" ]; then TUNNEL_MODE="ngrok"; TUNNEL_TOKEN="$2"; shift; fi
+      ;;
+    --ts)
+      TUNNEL_MODE="tailscale"; TS_KEY="${2:-}"; [ -n "${2:-}" ] && shift
+      ;;
+    *) ARGS+=("$1") ;;
   esac
+  shift
 done
 set -- "${ARGS[@]:-}"
 
@@ -147,11 +159,11 @@ stop_svc() { # name port
   fi
 }
 
-# ---------- cloudflare quick tunnel ----------
+# ---------- tunnel: cloudflare / ngrok / tailscale ----------
 ensure_cloudflared() {
   have cloudflared && return 0
   say "chưa có cloudflared, thử cài..."
-  if have apt-get && curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 2>/dev/null; then
+  if curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 2>/dev/null; then
     chmod +x /usr/local/bin/cloudflared
   fi
   if ! have cloudflared && have apt-get; then
@@ -161,17 +173,42 @@ ensure_cloudflared() {
     apt-get update -y >/dev/null 2>&1 || true
     apt-get install -y cloudflared >/dev/null 2>&1 || true
   fi
-  if have cloudflared; then say "cloudflared OK: $(cloudflared --version 2>/dev/null | head -1)"; return 0; fi
+  have cloudflared && { say "cloudflared OK"; return 0; }
   say "KHÔNG cài được cloudflared - fallback: bỏ qua tunnel"
+  return 1
+}
+
+ensure_ngrok() {
+  have ngrok && return 0
+  say "chưa có ngrok, thử cài..."
+  if curl -fsSL -o /tmp/ngrok.tgz https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz 2>/dev/null; then
+    tar xzf /tmp/ngrok.tgz -C /usr/local/bin 2>/dev/null || true
+  fi
+  if ! have ngrok && have apt-get; then
+    curl -sSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc 2>/dev/null | tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null || true
+    echo "deb https://ngrok-agent.s3.amazonaws.com buster main" >/etc/apt/sources.list.d/ngrok.list 2>/dev/null || true
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y ngrok >/dev/null 2>&1 || true
+  fi
+  have ngrok && { say "ngrok OK"; return 0; }
+  say "KHÔNG cài được ngrok - fallback: bỏ qua tunnel"
+  return 1
+}
+
+ensure_tailscale() {
+  have tailscale && return 0
+  say "chưa có tailscale, thử cài..."
+  if have apt-get && curl -fsSL https://tailscale.com/install.sh 2>/dev/null | sh >/dev/null 2>&1; then :; fi
+  have tailscale && { say "tailscale OK"; return 0; }
+  say "KHÔNG cài được tailscale - fallback: bỏ qua tunnel"
   return 1
 }
 
 tunnel_url() { grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGDIR/tunnel.log" 2>/dev/null | tail -1; }
 
-start_tunnel() {
+start_cloudflared() {
   if pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" >/dev/null 2>&1; then
-    say "tunnel đã chạy: $(tunnel_url)"
-    return 0
+    say "tunnel đã chạy: $(tunnel_url)"; return 0
   fi
   ensure_cloudflared || return 1
   say "mở cloudflare quick tunnel -> :$PORT ..."
@@ -180,16 +217,60 @@ start_tunnel() {
   for _ in $(seq 1 40); do
     sleep 1
     local u; u="$(tunnel_url)"
-    [ -n "$u" ] && { say "🔗 Tunnel: $u"; return 0; }
+    [ -n "$u" ] && { say "🔗 Tunnel: $u"; echo "$u" >"$LOGDIR/tunnel.url"; return 0; }
   done
   say "không lấy được tunnel URL - xem $LOGDIR/tunnel.log (fallback: bỏ qua)"
   tail -n 5 "$LOGDIR/tunnel.log" 2>/dev/null | sed 's/^/  | /'
   return 1
 }
 
+start_ngrok() {
+  if pgrep -f "ngrok http $PORT" >/dev/null 2>&1; then say "ngrok đã chạy"; return 0; fi
+  ensure_ngrok || return 1
+  [ -n "$TUNNEL_TOKEN" ] && ngrok config add-authtoken "$TUNNEL_TOKEN" >/dev/null 2>&1 || true
+  say "mở ngrok -> :$PORT ..."
+  : >"$LOGDIR/ngrok.log"
+  setsid -f bash -lc "ngrok http $PORT --log stdout" >"$LOGDIR/ngrok.log" 2>&1
+  for _ in $(seq 1 40); do
+    sleep 1
+    local u; u="$(curl -sS -m 2 http://127.0.0.1:4040/api/tunnels 2>/dev/null | grep -oE 'https://[a-z0-9.-]+\.ngrok[a-z0-9.-]*' | head -1)"
+    [ -n "$u" ] && { say "🔗 Tunnel: $u"; echo "$u" >"$LOGDIR/tunnel.url"; return 0; }
+  done
+  say "không lấy được ngrok URL - xem $LOGDIR/ngrok.log (fallback: bỏ qua)"
+  tail -n 5 "$LOGDIR/ngrok.log" 2>/dev/null | sed 's/^/  | /'
+  return 1
+}
+
+start_tailscale() {
+  ensure_tailscale || return 1
+  say "tailscale up..."
+  tailscale up --authkey "$TS_KEY" --hostname "autobuy-$(hostname)" --accept-dns=false >"$LOGDIR/tailscale.log" 2>&1 || true
+  say "bật funnel -> :$PORT ..."
+  tailscale funnel --bg "$PORT" >>"$LOGDIR/tailscale.log" 2>&1 || tailscale funnel "$PORT" >>"$LOGDIR/tailscale.log" 2>&1 || true
+  sleep 3
+  local u
+  u="$(tailscale status --json 2>/dev/null | grep -o '"DNSName":"[^"]*"' | head -1 | sed 's/"DNSName":"//; s/"$//; s/\.$//')"
+  if [ -n "$u" ]; then say "🔗 Tunnel: https://$u"; echo "https://$u" >"$LOGDIR/tunnel.url"; return 0; fi
+  say "không lấy được tailscale URL - xem $LOGDIR/tailscale.log (fallback: bỏ qua)"
+  tail -n 5 "$LOGDIR/tailscale.log" 2>/dev/null | sed 's/^/  | /'
+  return 1
+}
+
+start_tunnel() {
+  case "$TUNNEL_MODE" in
+    ngrok) start_ngrok ;;
+    tailscale) start_tailscale ;;
+   *) start_cloudflared ;;
+  esac
+}
+
 stop_tunnel() {
-  local pids; pids="$(pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" 2>/dev/null)"
+  local pids
+  pids="$(pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" 2>/dev/null)"
   [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  pids="$(pgrep -f "ngrok http $PORT" 2>/dev/null)"
+  [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  rm -f "$LOGDIR/tunnel.url"
 }
 
 start_all() {
@@ -198,7 +279,7 @@ start_all() {
   start_svc umo   "$UMO_PORT" "$BASE/umo"   "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL node server.mjs"
   start_svc autobuy "$PORT" "$ROOT" \
     "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL CT_VM_URL=http://127.0.0.1:$VM_PORT CT_VS_URL=http://127.0.0.1:$VS_PORT CT_UMO_URL=http://127.0.0.1:$UMO_PORT node src/server.mjs"
-  [ "$TUNNEL" = "1" ] && start_tunnel
+  [ -n "$TUNNEL_MODE" ] && start_tunnel
 }
 
 stop_all() {
@@ -210,10 +291,8 @@ stop_all() {
 }
 
 status_all() {
-  local tu; tu="$(tunnel_url)"
-  if [ -n "$tu" ] && pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" >/dev/null 2>&1; then
-    echo "🔗 tunnel: $tu"
-  fi
+  local tu; tu="$(cat "$LOGDIR/tunnel.url" 2>/dev/null || true)"
+  [ -n "$tu" ] && echo "🔗 tunnel: $tu"
   for pair in "autobuy:$PORT" "ctvm:$VM_PORT" "ctvs:$VS_PORT" "umo:$UMO_PORT"; do
     local n="${pair%%:*}" p="${pair##*:}"
     if is_up "$p"; then echo "✅ $n :$p"; else echo "❌ $n :$p"; fi
