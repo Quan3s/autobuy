@@ -7,7 +7,7 @@ import pg from 'pg';
 const DEFAULT_DB = 'postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS';
 const DEFAULT_KEY = 'sk-asynctas';
 
-const PORT = Number(process.env.AUTO_BUY_PORT || process.env.PORT || 3000);
+const PORT = Number(process.env.AUTO_BUY_PORT || process.env.PORT || 40590);
 const API_KEY = process.env.API_KEY || process.env.API_KEYS || DEFAULT_KEY;
 const DATABASE_URL = process.env.DATABASE_URL || DEFAULT_DB;
 const TABLE = process.env.AUTO_BUY_TABLE || 'auto_buy_pool';

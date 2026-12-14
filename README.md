@@ -6,7 +6,7 @@ API hợp nhất **auto buy cloud phone** cho nhiều provider: `vm` (VMOS), `vs
 
 ```bash
 npm install
-npm start        # mặc định port 3000
+npm start        # mặc định port 40590
 ```
 
 - API key mặc định: **`sk-asynctas`** (đặt `API_KEY` để đổi)
@@ -31,7 +31,7 @@ bash start.sh logs umo
 ### Claim
 
 ```bash
-curl -X POST http://localhost:3000/claim \
+curl -X POST http://localhost:40590/claim \
   -H "Content-Type: application/json" \
   -H "x-api-key: sk-asynctas" \
   -d '{"provider":"umo","account":"email@example.com|password"}'
@@ -44,12 +44,12 @@ Response kèm `provider`, `service`, và kết quả claim của service tương
 ### Auto register
 
 ```bash
-curl -X POST http://localhost:3000/auto-reg \
+curl -X POST http://localhost:40590/auto-reg \
   -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
   -d '{"provider":"umo","count":1}'
 # -> {"ok":true,"id":"1-...","status":"running","log":"/tmp/autobuy-reg-....log"}
 
-curl -H "x-api-key: sk-asynctas" http://localhost:3000/auto-reg/<id>
+curl -H "x-api-key: sk-asynctas" http://localhost:40590/auto-reg/<id>
 ```
 
 Chạy tool reg local của từng provider (`REG_VM_CMD`, `REG_VS_CMD`, `REG_UMO_CMD` – có mặc định trỏ `VM_DIR`/`VS_DIR`/`UMO_DIR`).
@@ -57,7 +57,7 @@ Chạy tool reg local của từng provider (`REG_VM_CMD`, `REG_VS_CMD`, `REG_UM
 ### Pool
 
 ```bash
-curl -H "x-api-key: sk-asynctas" "http://localhost:3000/register?provider=umo"
+curl -H "x-api-key: sk-asynctas" "http://localhost:40590/register?provider=umo"
 ```
 
 Trả `email|userId|token`, đánh dấu `taken`. `GET /health` xem số lượng ready theo provider.
@@ -66,14 +66,14 @@ Trả `email|userId|token`, đánh dấu `taken`. `GET /health` xem số lượn
 
 ```bash
 # buy device (claim)
-curl "http://localhost:3000/buy_device?token=sk-asynctas&provider=umo&account=email|password"
+curl "http://localhost:40590/buy_device?token=sk-asynctas&provider=umo&account=email|password"
 
 # auto reg nền -> pool
-curl "http://localhost:3000/reg_vm?token=sk-asynctas&count=1"
-curl "http://localhost:3000/reg_vs?token=sk-asynctas&count=1"
-curl "http://localhost:3000/reg_umo?token=sk-asynctas&count=1"
+curl "http://localhost:40590/reg_vm?token=sk-asynctas&count=1"
+curl "http://localhost:40590/reg_vs?token=sk-asynctas&count=1"
+curl "http://localhost:40590/reg_umo?token=sk-asynctas&count=1"
 # xem job
-curl "http://localhost:3000/auto-reg/<id>?token=sk-asynctas"
+curl "http://localhost:40590/auto-reg/<id>?token=sk-asynctas"
 ```
 
 `token` = API key (`sk-asynctas` mặc định), dùng được thay header `x-api-key`.
@@ -85,7 +85,7 @@ curl "http://localhost:3000/auto-reg/<id>?token=sk-asynctas"
 - Server tự xoá account hết hạn mỗi `POOL_CLEANUP_MS` (mặc định 10 phút), hoặc gọi:
 
 ```bash
-curl -X POST -H "x-api-key: sk-asynctas" http://localhost:3000/cleanup
+curl -X POST -H "x-api-key: sk-asynctas" http://localhost:40590/cleanup
 # {"ok":true,"deleted":1}
 ```
 
@@ -107,7 +107,7 @@ Mỗi service claim tự xử lý captcha/provider tương ứng (ctvm, ctvs, um
 
 ```bash
 docker build -t autobuy .
-docker run -p 3000:3000 -e API_KEY=sk-asynctas autobuy
+docker run -p 40590:40590 -e API_KEY=sk-asynctas autobuy
 ```
 
 `railway.toml` đã cấu hình healthcheck `/health`.

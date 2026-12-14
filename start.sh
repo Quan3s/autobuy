@@ -18,7 +18,7 @@ mkdir -p "$LOGDIR"
 
 API_KEY="${API_KEY:-sk-asynctas}"
 DATABASE_URL="${DATABASE_URL:-postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS}"
-PORT="${AUTO_BUY_PORT:-3000}"
+PORT="${AUTO_BUY_PORT:-40590}"
 VM_PORT="${VM_PORT:-3001}"
 VS_PORT="${VS_PORT:-3002}"
 UMO_PORT="${UMO_PORT:-3003}"
