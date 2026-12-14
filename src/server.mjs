@@ -436,8 +436,8 @@ app.get(['/reg_vm', '/reg_vs', '/reg_umo'], requireKey, async (req, res) => {
   res.type('text/plain').send(formatAccount(row));
 });
 
-// Tạo account chạy nền liên tục (không phải theo yêu cầu)
-if (process.env.AUTO_REG_LOOP === '1') {
+// Tạo account chạy nền liên tục (mặc định BẬT, không cần bật thủ công)
+if (process.env.AUTO_REG_LOOP !== '0') {
   for (const provider of Object.keys(REG_JOBS)) {
     const target = Number(process.env[`AUTO_REG_TARGET_${provider.toUpperCase()}`] || 10);
     try {

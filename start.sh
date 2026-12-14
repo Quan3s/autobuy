@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
 done
 set -- "${ARGS[@]:-}"
 
+export AUTO_REG_LOOP="${AUTO_REG_LOOP:-1}"
 API_KEY="${API_KEY:-sk-asynctas}"
 DATABASE_URL="${DATABASE_URL:-postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS}"
 PORT="${AUTO_BUY_PORT:-40590}"
@@ -70,6 +71,38 @@ ensure_git() {
   have git || say "không có git - sẽ bỏ qua bước clone"
 }
 
+ensure_system_deps() {
+  local need=""
+  have curl || need="$need curl"
+  have Xvfb || need="$need xvfb"
+  have tesseract || need="$need tesseract-ocr"
+  have unzip || need="$need unzip"
+  if [ -n "$need" ]; then
+    say "cài system packages:$need"
+    if have apt-get; then
+      apt-get update -y >/dev/null 2>&1 || true
+      apt-get install -y $need >/dev/null 2>&1 || say "cài thiếu package (fallback: bỏ qua)"
+    else
+      say "không có apt-get - fallback: bỏ qua:$need"
+    fi
+  fi
+
+  # Chrome/Chromium
+  if [ -z "${BROWSER_PATH:-}" ]; then
+    local c
+    for c in chromium chromium-browser google-chrome google-chrome-stable; do
+      have "$c" && { BROWSER_PATH="$(command -v "$c")"; break; }
+    done
+  fi
+  if [ -z "${BROWSER_PATH:-}" ] && have npx; then
+    say "chưa có Chrome, tải chrome-headless-shell..."
+    npx -y @puppeteer/browsers@2.10.4 install chrome-headless-shell@stable --path /opt/browsers >/dev/null 2>&1 || true
+    BROWSER_PATH="$(find /opt/browsers -type f -name chrome-headless-shell 2>/dev/null | head -1)"
+  fi
+  [ -n "${BROWSER_PATH:-}" ] && export BROWSER_PATH
+  say "browser: ${BROWSER_PATH:-KHÔNG CÓ (fallback: reg có thể fail)}"
+}
+
 ensure_repo() { # name url dir [clone-extra]
   local name="$1" url="$2" dir="$3" extra="${4:-}"
   if [ -d "$dir/.git" ]; then
@@ -96,6 +129,7 @@ install_deps() { # dir
 install_all() {
   ensure_node || true
   ensure_git || true
+  ensure_system_deps || true
   ensure_repo "ctvm"   "https://github.com/Quan3s/ctvm.git"   "$BASE/ctvm"
   ensure_repo "ctvs"   "https://github.com/Quan3s/ctvs.git"   "$BASE/ctvs"
   ensure_repo "umo"    "https://github.com/Quan3s/umo.git"    "$BASE/umo"
