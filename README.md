@@ -41,7 +41,12 @@ curl -X POST http://localhost:40590/claim \
 
 Response kèm `provider`, `service`, và kết quả claim của service tương ứng. Nếu claim thành công và có `auth.userId` thì tự lưu pool.
 
-### Auto register
+### Tạo account chạy nền
+
+Account được tạo **liên tục ở nền** (không phải mỗi lần client gọi). Bật loop bằng `AUTO_REG_LOOP=1`:
+mỗi provider giữ `AUTO_REG_TARGET_<PROVIDER>` account (mặc định 10), chu kỳ `AUTO_REG_INTERVAL_MS`.
+
+Có thể chạy tay 1 job reg hoặc quản lý loop qua API:
 
 ```bash
 curl -X POST http://localhost:40590/auto-reg \
@@ -69,11 +74,20 @@ Cứ mỗi `intervalMs` kiểm tra số account ready của provider; nếu dư�
 
 ### Pool
 
+`reg_<provider>` **phát account từ pool**, không tạo account:
+
 ```bash
-curl -H "x-api-key: sk-asynctas" "http://localhost:40590/register?provider=umo"
+curl -H "x-api-key: sk-asynctas" http://localhost:40590/reg_umo
+curl -H "x-api-key: sk-asynctas" "http://localhost:40590/register?provider=vm"
 ```
 
-Trả `email|userId|token`, đánh dấu `taken`. `GET /health` xem số lượng ready theo provider.
+Account được phát khi:
+- là account **cũ nhất** đủ điều kiện
+- tuổi tối thiểu: VMOS **10 phút**, VSPhone/UMO **5 giây** (`MIN_AGE_VM_SECONDS`, `MIN_AGE_VS_SECONDS`, `MIN_AGE_UMO_SECONDS`)
+- còn hạn **> 5 phút** (`MIN_REMAINING_SECONDS`)
+- chưa bị phát trước đó
+
+Account hết hạn tự bị xoá khỏi pool. `GET /health` xem ready/expired theo provider.
 
 ## Endpoint kiểu hanaminikata
 
@@ -81,12 +95,10 @@ Trả `email|userId|token`, đánh dấu `taken`. `GET /health` xem số lượn
 # buy device (claim)
 curl "http://localhost:40590/buy_device?token=sk-asynctas&provider=umo&account=email|password"
 
-# auto reg nền -> pool
-curl "http://localhost:40590/reg_vm?token=sk-asynctas&count=1"
-curl "http://localhost:40590/reg_vs?token=sk-asynctas&count=1"
-curl "http://localhost:40590/reg_umo?token=sk-asynctas&count=1"
-# xem job
-curl "http://localhost:40590/auto-reg/<id>?token=sk-asynctas"
+# lấy account từ pool (không tạo mới)
+curl "http://localhost:40590/reg_vm?token=sk-asynctas"
+curl "http://localhost:40590/reg_vs?token=sk-asynctas"
+curl "http://localhost:40590/reg_umo?token=sk-asynctas"
 ```
 
 `token` = API key (`sk-asynctas` mặc định), dùng được thay header `x-api-key`.
