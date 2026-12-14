@@ -12,7 +12,8 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-BASE="${AUTO_BUY_BASE:-/app}"
+BASE="${AUTO_BUY_BASE:-$(cd "$ROOT/.." && pwd)}"
+export AUTO_BUY_BASE="$BASE"
 LOGDIR="${AUTO_BUY_LOG:-/tmp/autobuy}"
 mkdir -p "$LOGDIR"
 
