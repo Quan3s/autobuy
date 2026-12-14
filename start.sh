@@ -92,14 +92,39 @@ install_all() {
 # ---------- service ----------
 is_up() { curl -sS -m 3 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
 
+wait_up() { # port [tries]
+  local port="$1" tries="${2:-20}" i
+  for ((i = 0; i < tries; i++)); do
+    is_up "$port" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+port_pid() { # port
+  ss -ltnp 2>/dev/null | grep ":$1 " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1
+}
+
 start_svc() { # name port dir cmd
   local name="$1" port="$2" dir="$3" cmd="$4"
   if is_up "$port"; then say "$name đã chạy (:$port)"; return 0; fi
+  # port bị process cũ giữ nhưng health fail -> kill rồi start lại
+  local stale; stale="$(port_pid "$port")"
+  if [ -n "$stale" ]; then
+    say "$name: port $port bị giữ bởi pid $stale (không healthy) - kill"
+    kill -9 "$stale" 2>/dev/null || true
+    sleep 1
+  fi
   if [ ! -d "$dir" ]; then say "$name: thiếu $dir - bỏ qua"; return 1; fi
-  say "start $name (:$port)..."
+  say "bắt đầu $name (:$port)..."
   ( cd "$dir" && PORT="$port" setsid -f bash -lc "$cmd" >"$LOGDIR/$name.log" 2>&1 )
-  sleep 3
-  if is_up "$port"; then say "$name OK"; else say "$name chưa lên - xem $LOGDIR/$name.log (fallback: bỏ qua)"; fi
+  if wait_up "$port" 25; then
+    say "$name OK"
+  else
+    say "$name chưa lên sau 25s - log cuối:"
+    tail -n 6 "$LOGDIR/$name.log" 2>/dev/null | sed 's/^/  | /' || true
+    say "fallback: bỏ qua $name"
+  fi
 }
 
 stop_svc() { # name port
@@ -115,14 +140,8 @@ start_all() {
   start_svc ctvm  "$VM_PORT"  "$BASE/ctvm"  "API_KEY=$API_KEY node src/server.js"
   start_svc ctvs  "$VS_PORT"  "$BASE/ctvs"  "API_KEY=$API_KEY node src/server.js"
   start_svc umo   "$UMO_PORT" "$BASE/umo"   "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL node server.mjs"
-  if is_up "$PORT"; then say "autobuy đã chạy (:$PORT)"; else
-    say "start autobuy (:$PORT)..."
-    ( cd "$ROOT" && PORT="$PORT" API_KEY="$API_KEY" DATABASE_URL="$DATABASE_URL" \
-        CT_VM_URL="http://127.0.0.1:$VM_PORT" CT_VS_URL="http://127.0.0.1:$VS_PORT" CT_UMO_URL="http://127.0.0.1:$UMO_PORT" \
-        setsid -f bash -lc "node src/server.mjs" >"$LOGDIR/autobuy.log" 2>&1 )
-    sleep 3
-    is_up "$PORT" && say "autobuy OK" || say "autobuy chưa lên - xem $LOGDIR/autobuy.log"
-  fi
+  start_svc autobuy "$PORT" "$ROOT" \
+    "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL CT_VM_URL=http://127.0.0.1:$VM_PORT CT_VS_URL=http://127.0.0.1:$VS_PORT CT_UMO_URL=http://127.0.0.1:$UMO_PORT node src/server.mjs"
 }
 
 stop_all() {
