@@ -87,7 +87,7 @@ Account được phát khi:
 - còn hạn **> 5 phút** (`MIN_REMAINING_SECONDS`)
 - chưa bị phát trước đó
 
-Account hết hạn tự bị xoá khỏi pool. `GET /health` xem ready/expired theo provider.
+Account sau khi phát sẽ **bị xoá khỏi pool** (không lưu lại). Account hết hạn cũng tự bị xoá. `GET /health` xem ready/expired theo provider.
 
 ## Endpoint kiểu hanaminikata
 

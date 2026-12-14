@@ -406,7 +406,7 @@ async function takeFromPool(provider) {
          AND (expires_at IS NULL OR expires_at >= NOW() + (($${remIdx}::int) || ' seconds')::interval)
        ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED
      )
-     UPDATE ${TABLE} t SET taken_at=NOW(), status='taken' FROM picked p WHERE t.id=p.id
+     DELETE FROM ${TABLE} t USING picked p WHERE t.id=p.id
      RETURNING t.provider, t.email, t.password, t.user_id, t.token, t.instance_code, t.spu_name, t.expires_at`,
     params,
   );
