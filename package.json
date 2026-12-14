@@ -1,0 +1,9 @@
+{
+  "name": "autobuy",
+  "version": "1.0.0",
+  "description": "Auto buy cloud phone - gateway hợp nhất VMOS / VSPhone / UMOCloud",
+  "type": "module",
+  "main": "src/server.mjs",
+  "scripts": { "start": "node src/server.mjs" },
+  "dependencies": { "dotenv": "^16.4.5", "express": "^4.19.2", "pg": "^8.23.1" }
+}
