@@ -16,6 +16,17 @@ BASE="${AUTO_BUY_BASE:-/app}"
 LOGDIR="${AUTO_BUY_LOG:-/tmp/autobuy}"
 mkdir -p "$LOGDIR"
 
+# flags: --tunnel
+TUNNEL=0
+ARGS=()
+for a in "$@"; do
+  case "$a" in
+    --tunnel) TUNNEL=1 ;;
+    *) ARGS+=("$a") ;;
+  esac
+done
+set -- "${ARGS[@]:-}"
+
 API_KEY="${API_KEY:-sk-asynctas}"
 DATABASE_URL="${DATABASE_URL:-postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS}"
 PORT="${AUTO_BUY_PORT:-40590}"
@@ -136,15 +147,62 @@ stop_svc() { # name port
   fi
 }
 
+# ---------- cloudflare quick tunnel ----------
+ensure_cloudflared() {
+  have cloudflared && return 0
+  say "chưa có cloudflared, thử cài..."
+  if have apt-get && curl -fsSL -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 2>/dev/null; then
+    chmod +x /usr/local/bin/cloudflared
+  fi
+  if ! have cloudflared && have apt-get; then
+    mkdir -p --mode=0755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg 2>/dev/null | tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null || true
+    echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" >/etc/apt/sources.list.d/cloudflared.list 2>/dev/null || true
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y cloudflared >/dev/null 2>&1 || true
+  fi
+  if have cloudflared; then say "cloudflared OK: $(cloudflared --version 2>/dev/null | head -1)"; return 0; fi
+  say "KHÔNG cài được cloudflared - fallback: bỏ qua tunnel"
+  return 1
+}
+
+tunnel_url() { grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOGDIR/tunnel.log" 2>/dev/null | tail -1; }
+
+start_tunnel() {
+  if pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" >/dev/null 2>&1; then
+    say "tunnel đã chạy: $(tunnel_url)"
+    return 0
+  fi
+  ensure_cloudflared || return 1
+  say "mở cloudflare quick tunnel -> :$PORT ..."
+  : >"$LOGDIR/tunnel.log"
+  setsid -f bash -lc "cloudflared tunnel --url http://127.0.0.1:$PORT --no-autoupdate" >"$LOGDIR/tunnel.log" 2>&1
+  for _ in $(seq 1 40); do
+    sleep 1
+    local u; u="$(tunnel_url)"
+    [ -n "$u" ] && { say "🔗 Tunnel: $u"; return 0; }
+  done
+  say "không lấy được tunnel URL - xem $LOGDIR/tunnel.log (fallback: bỏ qua)"
+  tail -n 5 "$LOGDIR/tunnel.log" 2>/dev/null | sed 's/^/  | /'
+  return 1
+}
+
+stop_tunnel() {
+  local pids; pids="$(pgrep -f "cloudflared tunnel --url http://127.0.0.1:$PORT" 2>/dev/null)"
+  [ -n "$pids" ] && kill $pids 2>/dev/null || true
+}
+
 start_all() {
   start_svc ctvm  "$VM_PORT"  "$BASE/ctvm"  "API_KEY=$API_KEY node src/server.js"
   start_svc ctvs  "$VS_PORT"  "$BASE/ctvs"  "API_KEY=$API_KEY node src/server.js"
   start_svc umo   "$UMO_PORT" "$BASE/umo"   "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL node server.mjs"
   start_svc autobuy "$PORT" "$ROOT" \
     "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL CT_VM_URL=http://127.0.0.1:$VM_PORT CT_VS_URL=http://127.0.0.1:$VS_PORT CT_UMO_URL=http://127.0.0.1:$UMO_PORT node src/server.mjs"
+  [ "$TUNNEL" = "1" ] && start_tunnel
 }
 
 stop_all() {
+  stop_tunnel
   stop_svc autobuy "$PORT"
   stop_svc umo "$UMO_PORT"
   stop_svc ctvs "$VS_PORT"
@@ -152,6 +210,8 @@ stop_all() {
 }
 
 status_all() {
+  local tu; tu="$(tunnel_url)"
+  [ -n "$tu" ] && echo "🔗 tunnel: $tu"
   for pair in "autobuy:$PORT" "ctvm:$VM_PORT" "ctvs:$VS_PORT" "umo:$UMO_PORT"; do
     local n="${pair%%:*}" p="${pair##*:}"
     if is_up "$p"; then echo "✅ $n :$p"; else echo "❌ $n :$p"; fi
@@ -169,6 +229,7 @@ case "${1:-all}" in
   stop)    stop_all ;;
   status)  status_all ;;
   logs)    shift || true; logs "${1:-autobuy}" ;;
+  tunnel)  start_tunnel ;;
   all|"")  install_all; start_all; status_all ;;
-  *) echo "usage: bash start.sh [install|start|stop|status|logs [name]]"; exit 1 ;;
+  *) echo "usage: bash start.sh [install|start|stop|status|logs [name]|tunnel] [--tunnel]"; exit 1 ;;
 esac
