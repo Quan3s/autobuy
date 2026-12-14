@@ -54,6 +54,19 @@ curl -H "x-api-key: sk-asynctas" http://localhost:40590/auto-reg/<id>
 
 Chạy tool reg local của từng provider (`REG_VM_CMD`, `REG_VS_CMD`, `REG_UMO_CMD` – có mặc định trỏ `VM_DIR`/`VS_DIR`/`UMO_DIR`).
 
+### Reg loop (reg nền giữ pool đủ target)
+
+```bash
+curl -X POST http://localhost:40590/reg-loop \
+  -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
+  -d '{"provider":"umo","target":10,"batch":1,"intervalMs":60000,"maxRuns":0}'
+
+curl -H "x-api-key: sk-asynctas" http://localhost:40590/reg-loop/<id>
+curl -X DELETE -H "x-api-key: sk-asynctas" http://localhost:40590/reg-loop/<id>
+```
+
+Cứ mỗi `intervalMs` kiểm tra số account ready của provider; nếu dưới `target` thì chạy thêm 1 job reg nền (`batch` acc). Account reg xong tự import vào pool. `maxRuns: 0` = chạy mãi cho tới khi dừng tay.
+
 ### Pool
 
 ```bash

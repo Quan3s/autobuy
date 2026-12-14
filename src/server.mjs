@@ -224,6 +224,83 @@ function startRegJob(provider, count = 1) {
   return job;
 }
 
+// ---- reg loop (reg nền liên tục giữ pool đủ target) ----
+const regLoops = new Map();
+let loopSeq = 0;
+const loopView = (l) => ({
+  id: l.id, provider: l.provider, target: l.target, batch: l.batch,
+  intervalMs: l.intervalMs, maxRuns: l.maxRuns, runs: l.runs,
+  active: l.active, ready: l.ready ?? null, lastJob: l.lastJob || null, error: l.error || null,
+});
+
+async function readyCount(provider) {
+  const { rows } = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM ${TABLE} WHERE provider=$1 AND (status='ready' OR status IS NULL)`,
+    [provider],
+  );
+  return rows[0]?.n || 0;
+}
+
+function startRegLoop({ provider, target = 10, batch = 1, intervalMs = 60000, maxRuns = 0 }) {
+  if (!REG_JOBS[provider]) throw new Error('provider không hợp lệ (vm|vs|umo)');
+  const id = `${++loopSeq}-${Date.now()}`;
+  const state = { id, provider, target, batch, intervalMs, maxRuns, runs: 0, active: true, lastJob: null, timer: null };
+  const tick = async () => {
+    if (!state.active) return;
+    state.ready = await readyCount(provider);
+    if (state.ready < state.target && (!state.maxRuns || state.runs < state.maxRuns)) {
+      try {
+        state.lastJob = startRegJob(provider, state.batch).id;
+        state.runs += 1;
+        state.error = null;
+      } catch (e) { state.error = e.message; }
+    }
+    if (state.maxRuns && state.runs >= state.maxRuns) {
+      state.active = false;
+      clearInterval(state.timer);
+    }
+  };
+  state.timer = setInterval(() => tick().catch(() => {}), intervalMs);
+  state.timer.unref?.();
+  tick().catch(() => {});
+  regLoops.set(id, state);
+  return state;
+}
+
+app.post(['/reg-loop', '/auto-reg-loop'], requireKey, (req, res) => {
+  const b = req.body || {};
+  try {
+    const l = startRegLoop({
+      provider: b.provider,
+      target: Number(b.target || 10),
+      batch: Number(b.batch || 1),
+      intervalMs: Math.max(5000, Number(b.intervalMs || 60000)),
+      maxRuns: Number(b.maxRuns || 0),
+    });
+    res.json({ ok: true, ...loopView(l) });
+  } catch (e) {
+    res.status(400).json({ ok: false, error: e.message });
+  }
+});
+
+app.get('/reg-loop/:id', requireKey, (req, res) => {
+  const l = regLoops.get(req.params.id);
+  if (!l) return res.status(404).json({ ok: false, error: 'loop không tồn tại' });
+  res.json({ ok: true, ...loopView(l) });
+});
+
+app.delete('/reg-loop/:id', requireKey, (req, res) => {
+  const l = regLoops.get(req.params.id);
+  if (!l) return res.status(404).json({ ok: false, error: 'loop không tồn tại' });
+  l.active = false;
+  clearInterval(l.timer);
+  res.json({ ok: true, stopped: l.id });
+});
+
+app.get('/reg-loop', requireKey, (_req, res) => {
+  res.json({ ok: true, loops: [...regLoops.values()].map(loopView) });
+});
+
 app.get('/api', (_req, res) => {
   res.json({
     ok: true,
@@ -233,6 +310,9 @@ app.get('/api', (_req, res) => {
       'GET /buy_device?token=&provider=&account=': 'claim 1 máy',
       'POST /claim': '{provider, account}',
       'GET /reg_vm|/reg_vs|/reg_umo?token=&count=': 'reg nền -> pool',
+      'POST /reg-loop': '{provider, target, batch, intervalMs, maxRuns} - tự reg nền giữ pool đủ target',
+      'GET /reg-loop/:id': 'trạng thái loop',
+      'DELETE /reg-loop/:id': 'dừng loop',
       'POST /auto-reg': '{provider, count}',
       'GET /auto-reg/:id': 'job status + log',
       'GET /register?provider=': 'lấy account khỏi pool',
