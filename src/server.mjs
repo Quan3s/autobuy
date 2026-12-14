@@ -182,10 +182,8 @@ async function cleanupPool() {
 const regJobs = new Map();
 let regSeq = 0;
 
-async function importAccounts(provider, file, fromLine) {
+async function importLines(provider, lines) {
   const cfg = REG_JOBS[provider];
-  if (!fs.existsSync(file)) return 0;
-  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).slice(fromLine);
   let added = 0;
   for (const line of lines) {
     const v = line.trim();
@@ -225,13 +223,28 @@ function startRegJob(provider, count = 1) {
   const child = spawn('bash', ['-lc', cmd], { detached: true, stdio: ['ignore', fd, fd] });
   child.unref();
   const job = { id, provider, count, cmd, out, fromLine, status: 'running', pid: child.pid, startedAt: Date.now(), logFile, added: 0 };
+
+  const importNew = async () => {
+    if (!fs.existsSync(out)) return;
+    const lines = fs.readFileSync(out, 'utf8').split(/\n/);
+    const complete = Math.max(0, lines.length - 1); // bỏ dòng cuối (có thể đang ghi dở)
+    if (complete <= job.fromLine) return;
+    const fresh = lines.slice(job.fromLine, complete);
+    job.fromLine = complete;
+    try { job.added += await importLines(provider, fresh); } catch (e) { job.importError = e.message; }
+  };
+
+  job.poll = setInterval(() => importNew().catch(() => {}), 20000);
+  job.poll.unref?.();
   regJobs.set(id, job);
+
   child.on('exit', async (code) => {
+    clearInterval(job.poll);
     job.status = code === 0 ? 'done' : 'failed';
     job.exitCode = code;
     job.finishedAt = Date.now();
     try { fs.closeSync(fd); } catch { /* ignore */ }
-    try { job.added = await importAccounts(provider, out, fromLine); } catch (e) { job.importError = e.message; }
+    await importNew().catch(() => {});
   });
   return job;
 }

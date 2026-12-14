@@ -136,7 +136,7 @@ install_all() {
   ensure_repo "umo"    "https://github.com/Quan3s/umo.git"    "$BASE/umo"
   ensure_repo "vsphone" "https://github.com/Quan3s/vsphone.git" "$BASE/vsphone"
   ensure_repo "VMOS"   "https://github.com/Quan3s/VMOS.git"   "$BASE/vmos" "--branch feat/claim-trial-api"
-  for d in "$ROOT" "$BASE/ctvm" "$BASE/ctvs" "$BASE/umo" "$BASE/vsphone"; do
+  for d in "$ROOT" "$BASE/vmos" "$BASE/ctvm" "$BASE/ctvs" "$BASE/umo" "$BASE/vsphone"; do
     [ -d "$d" ] && install_deps "$d"
   done
   # symlink node_modules dùng chung nếu repo thiếu
