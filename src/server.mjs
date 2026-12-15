@@ -37,21 +37,21 @@ const PROVIDERS = {
     url: process.env.CT_VM_URL || 'http://127.0.0.1:3001',
     key: process.env.CT_VM_KEY || process.env.API_KEY || 'sk-asynctas',
     path: '/claim-trial',
-    body: (account, opts) => ({ account, captchaOnly: true, claimProxies: opts.claimProxies }),
+    body: (account, opts) => ({ account, captchaOnly: true, claimProxies: opts.claimProxies || opts.proxy || undefined }),
   },
   vs: {
     name: 'VSPhone',
     url: process.env.CT_VS_URL || 'http://127.0.0.1:3002',
     key: process.env.CT_VS_KEY || process.env.API_KEY || 'sk-asynctas',
     path: '/claim-trial',
-    body: (account) => ({ account }),
+    body: (account, opts) => ({ account, proxy: opts.proxy || undefined }),
   },
   umo: {
     name: 'UMOCloud',
     url: process.env.CT_UMO_URL || 'http://127.0.0.1:3003',
     key: process.env.CT_UMO_KEY || process.env.API_KEY || 'sk-asynctas',
     path: '/claim',
-    body: (account) => ({ account }),
+    body: (account, opts) => ({ account, proxy: opts.proxy || undefined }),
   },
 };
 
@@ -370,7 +370,8 @@ async function handleClaim(req, res) {
   const account = parseAccount(src);
   if (!provider || !account) return res.status(400).json({ ok: false, error: 'cần provider và account (email|password)' });
   try {
-    const result = await enqueue(() => claimVia(provider, account, { claimProxies: src.claimProxies }));
+    const proxy = src.proxy || src.claimProxy || proxyPool?.pick() || '';
+    const result = await enqueue(() => claimVia(provider, account, { claimProxies: src.claimProxies, proxy }));
     if (result.ok && result.claimed) {
       const [email] = account.split('|');
       await savePool({ provider, email, userId: result.auth?.userId, instanceCode: result.instanceCode, spuName: result.spuName }).catch(() => {});
