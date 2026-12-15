@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
+import { ProxyPool } from './proxy-pool.js';
 
 const DEFAULT_DB = 'postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS';
 const DEFAULT_KEY = 'sk-asynctas';
@@ -14,6 +15,12 @@ const API_KEY = process.env.API_KEY || process.env.API_KEYS || DEFAULT_KEY;
 const DATABASE_URL = process.env.DATABASE_URL || DEFAULT_DB;
 const TABLE = process.env.AUTO_BUY_TABLE || 'auto_buy_pool';
 const WORKERS = Math.max(1, Number(process.env.AUTO_BUY_WORKERS || 2));
+
+// Proxy pool dùng chung cho claim/reg (bật mặc định, PROXY_POOL=0 để tắt).
+const proxyPool = process.env.PROXY_POOL === '0'
+  ? null
+  : new ProxyPool({ country: process.env.PROXY_COUNTRY || '' });
+proxyPool?.start();
 // Hạn claim trial theo từng provider (ngày). VM/VS: cửa sổ 15 ngày từ đăng ký.
 // UMO: dùng hạn instance nếu biết, nếu không thì TTL mặc định.
 // Tuổi tối thiểu trước khi account được phát ra (giây)
