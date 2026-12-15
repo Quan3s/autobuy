@@ -218,9 +218,13 @@ async function importLines(provider, lines) {
   return added;
 }
 
-function startRegJob(provider, count = 1) {
+async function startRegJob(provider, count = 1) {
   const cfg = REG_JOBS[provider];
   if (!cfg) throw new Error('provider không hợp lệ (vm|vs|umo)');
+  // UMO bắt buộc proxy: nếu pool rỗng thì refresh trước khi chạy
+  if (provider === 'umo' && !process.env.UMO_PROXY && proxyPool && !proxyPool.pick()) {
+    await proxyPool.refresh().catch(() => {});
+  }
   const out = cfg.out();
   const fromLine = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split(/\r?\n/).length - 1 : 0;
   let cmdTpl = cfg.cmd;
@@ -290,7 +294,7 @@ function startRegLoop({ provider, target = 10, batch = 1, intervalMs = 60000, ma
     const prevRunning = prev && prev.status === 'running';
     if (!prevRunning && state.ready < state.target && (!state.maxRuns || state.runs < state.maxRuns)) {
       try {
-        state.lastJob = startRegJob(provider, state.batch).id;
+        state.lastJob = (await startRegJob(provider, state.batch)).id;
         state.runs += 1;
         state.error = null;
       } catch (e) { state.error = e.message; }
@@ -412,17 +416,17 @@ app.get('/buy_device', requireKey, handleClaim);
 async function handleReg(req, res, provider) {
   const count = Math.max(1, Number(req.query.count || req.body?.count || 1));
   try {
-    const job = startRegJob(provider, count);
+    const job = await startRegJob(provider, count);
     return res.json({ ok: true, id: job.id, provider, count, status: job.status, log: job.logFile });
   } catch (e) {
     return res.status(500).json({ ok: false, provider, error: e.message });
   }
 }
 
-app.post(['/auto-reg', '/reg'], requireKey, (req, res) => {
+app.post(['/auto-reg', '/reg'], requireKey, async (req, res) => {
   const { provider, count = 1 } = req.body || {};
   try {
-    const job = startRegJob(provider, Number(count) || 1);
+    const job = await startRegJob(provider, Number(count) || 1);
     return res.json({ ok: true, id: job.id, provider, status: job.status, log: job.logFile });
   } catch (e) {
     return res.status(400).json({ ok: false, error: e.message });
