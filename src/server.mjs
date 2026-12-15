@@ -370,8 +370,22 @@ async function handleClaim(req, res) {
   const account = parseAccount(src);
   if (!provider || !account) return res.status(400).json({ ok: false, error: 'cần provider và account (email|password)' });
   try {
-    const proxy = src.proxy || src.claimProxy || proxyPool?.pick() || '';
-    const result = await enqueue(() => claimVia(provider, account, { claimProxies: src.claimProxies, proxy }));
+    const maxAttempts = Math.max(1, Number(process.env.CLAIM_MAX_ATTEMPTS || 3));
+    const result = await enqueue(async () => {
+      let last = null;
+      for (let i = 1; i <= maxAttempts; i++) {
+        const proxy = src.proxy || src.claimProxy || proxyPool?.pick() || '';
+        last = await claimVia(provider, account, { claimProxies: src.claimProxies, proxy });
+        if (last.ok) return last;
+        const err = String(last.error || '');
+        const retryable = /proxy|curl|timeout|3316|ECONN|socket|ENOTFOUND|EAI_AGAIN/i.test(err);
+        if (!retryable || i === maxAttempts) return last;
+        proxyPool?.markFailed(proxy);
+        console.log(`[claim] lỗi (${err.slice(0, 120)}) - đổi proxy, thử lại ${i + 1}/${maxAttempts}`);
+        await new Promise((r) => setTimeout(r, 1000 * i));
+      }
+      return last;
+    });
     if (result.ok && result.claimed) {
       const [email] = account.split('|');
       await savePool({ provider, email, userId: result.auth?.userId, instanceCode: result.instanceCode, spuName: result.spuName }).catch(() => {});
