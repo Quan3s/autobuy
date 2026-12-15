@@ -216,7 +216,13 @@ function startRegJob(provider, count = 1) {
   if (!cfg) throw new Error('provider không hợp lệ (vm|vs|umo)');
   const out = cfg.out();
   const fromLine = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split(/\r?\n/).length - 1 : 0;
-  const cmd = cfg.cmd.replace(/\{count\}/g, String(count)).replace(/\{out\}/g, out);
+  let cmdTpl = cfg.cmd;
+  // UMO chặn IP datacenter -> luôn ưu tiên proxy cho job reg umo
+  if (provider === 'umo' && !cmdTpl.includes('--proxy')) {
+    const px = process.env.UMO_PROXY || proxyPool?.pick();
+    if (px) cmdTpl += ` --proxy ${px}`;
+  }
+  const cmd = cmdTpl.replace(/\{count\}/g, String(count)).replace(/\{out\}/g, out);
   const id = `${++regSeq}-${Date.now()}`;
   const logFile = `/tmp/autobuy-reg-${id}.log`;
   const fd = fs.openSync(logFile, 'a');
