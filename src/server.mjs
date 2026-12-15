@@ -75,7 +75,7 @@ const REG_JOBS = {
     parse: 'email|password',
   },
   umo: {
-    cmd: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool --out {out}`,
+    cmd: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool --out {out}${process.env.UMO_PROXY ? ` --proxy ${process.env.UMO_PROXY}` : ''}`,
     out: () => process.env.REG_UMO_OUT || '/tmp/autobuy-umo.txt',
     parse: 'email|userId|token',
   },
