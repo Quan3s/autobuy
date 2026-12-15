@@ -104,6 +104,19 @@ ensure_system_deps() {
   say "browser: ${BROWSER_PATH:-KHÔNG CÓ (fallback: reg có thể fail)}"
 }
 
+ensure_proxyfilter() {
+  have proxyfilter && { say "proxyfilter: $(command -v proxyfilter)"; return 0; }
+  [ -x /usr/local/bin/proxyfilter ] && { say "proxyfilter: /usr/local/bin/proxyfilter"; return 0; }
+  say "tải proxyfilter (lọc proxy song song, ~38MB RAM)..."
+  if curl -fsSL -o /usr/local/bin/proxyfilter \
+      https://github.com/Quan3s/ctvm/releases/download/proxyfilter-v1/proxyfilter 2>/dev/null; then
+    chmod +x /usr/local/bin/proxyfilter
+    say "proxyfilter OK"
+  else
+    say "không tải được proxyfilter - fallback: lọc bằng Node"
+  fi
+}
+
 ensure_repo() { # name url dir [clone-extra]
   local name="$1" url="$2" dir="$3" extra="${4:-}"
   if [ -d "$dir/.git" ]; then
@@ -131,6 +144,7 @@ install_all() {
   ensure_node || true
   ensure_git || true
   ensure_system_deps || true
+  ensure_proxyfilter || true
   ensure_repo "ctvm"   "https://github.com/Quan3s/ctvm.git"   "$BASE/ctvm"
   ensure_repo "ctvs"   "https://github.com/Quan3s/ctvs.git"   "$BASE/ctvs"
   ensure_repo "umo"    "https://github.com/Quan3s/umo.git"    "$BASE/umo"
