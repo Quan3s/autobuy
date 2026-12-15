@@ -20,6 +20,11 @@ WORKDIR /app/autobuy
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --no-audit --no-fund
 
+# proxyfilter binary (Go, lọc proxy song song)
+RUN curl -sSL -o /usr/local/bin/proxyfilter \
+      https://github.com/Quan3s/ctvm/releases/download/proxyfilter-v1/proxyfilter \
+    && chmod +x /usr/local/bin/proxyfilter
+
 # Chrome headless-shell (browser cho reg/claim)
 RUN npx -y @puppeteer/browsers@2.10.4 install chrome-headless-shell@stable --path /opt/browsers \
     && ln -sf "$(find /opt/browsers/chrome-headless-shell -type f -name chrome-headless-shell | head -n1)" /usr/local/bin/chrome-headless-shell

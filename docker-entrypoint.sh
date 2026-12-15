@@ -11,7 +11,11 @@ UMO_PORT="${UMO_PORT:-3003}"
 start() { # name dir cmd
   local name="$1" dir="$2"; shift 2
   if [ -d "$dir" ]; then
-    ( cd "$dir" && setsid -f bash -lc "$*" >"/tmp/$name.log" 2>&1 )
+    if command -v setsid >/dev/null 2>&1; then
+      ( cd "$dir" && setsid -f bash -lc "$*" >"/tmp/$name.log" 2>&1 )
+    else
+      ( cd "$dir" && nohup bash -lc "$*" >"/tmp/$name.log" 2>&1 & )
+    fi
     echo "[entrypoint] started $name"
   else
     echo "[entrypoint] thiếu $dir - bỏ qua $name"

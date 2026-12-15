@@ -286,7 +286,9 @@ function startRegLoop({ provider, target = 10, batch = 1, intervalMs = 60000, ma
   const tick = async () => {
     if (!state.active) return;
     state.ready = await readyCount(provider);
-    if (state.ready < state.target && (!state.maxRuns || state.runs < state.maxRuns)) {
+    const prev = state.lastJob ? regJobs.get(state.lastJob) : null;
+    const prevRunning = prev && prev.status === 'running';
+    if (!prevRunning && state.ready < state.target && (!state.maxRuns || state.runs < state.maxRuns)) {
       try {
         state.lastJob = startRegJob(provider, state.batch).id;
         state.runs += 1;
@@ -310,8 +312,8 @@ app.post(['/reg-loop', '/auto-reg-loop'], requireKey, (req, res) => {
   try {
     const l = startRegLoop({
       provider: b.provider,
-      target: Number(b.target || 10),
-      batch: Number(b.batch || 1),
+      target: Number(b.target ?? 10),
+      batch: Number(b.batch ?? 1),
       intervalMs: Math.max(5000, Number(b.intervalMs || 60000)),
       maxRuns: Number(b.maxRuns || 0),
     });

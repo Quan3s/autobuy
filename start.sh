@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --tunnel)
       TUNNEL_MODE="quick"
-      if [ -n "${2:-}" ] && [ "${2#-}" = "${2:-}" ]; then TUNNEL_MODE="ngrok"; TUNNEL_TOKEN="$2"; shift; fi
+      if [ -n "${2:-}" ] && [ "${2#-}" = "$2" ]; then TUNNEL_MODE="ngrok"; TUNNEL_TOKEN="$2"; shift; fi
       ;;
     --ts)
       TUNNEL_MODE="tailscale"; TS_KEY="${2:-}"; [ -n "${2:-}" ] && shift
