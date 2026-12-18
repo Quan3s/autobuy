@@ -41,6 +41,33 @@ curl -X POST http://localhost:40590/claim \
 
 Response kèm `provider`, `service`, và kết quả claim của service tương ứng. Nếu claim thành công và có `auth.userId` thì tự lưu pool.
 
+### Share máy đã claim
+
+`POST /share` (alias `/claim-share`) chuyển tiếp sang service claim tương ứng để tạo link/code share:
+
+```bash
+# VSPhone: link stream /screen/share/<token>
+curl -X POST http://localhost:40590/share \
+  -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
+  -d '{"provider":"vs","account":"email@example.com|password","shareHours":12}'
+
+# UMOCloud: share code (hoặc receiverAccount để share thẳng)
+curl -X POST http://localhost:40590/share \
+  -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
+  -d '{"provider":"umo","account":"email@example.com|userId|token","hours":12}'
+```
+
+VMOS: tạo link `/screen/share/<token>` qua `padManage/v2/share/{devices/current,create}` (cần account có máy thật để xác minh đầy đủ).
+### Trial VSPhone 11-12h
+
+`POST /trial` (alias `/vs-trial`) gọi service `vsphone` (`VS_TRIAL_URL`, mặc định `http://127.0.0.1:3000`) để login account có sẵn, đọc `freeTime`, chỉ claim khi đủ `minHours` (mặc định 11h) rồi tạo share link 12h:
+
+```bash
+curl -X POST http://localhost:40590/trial \
+  -H "Content-Type: application/json" -H "x-api-key: sk-asynctas" \
+  -d '{"account":"email@example.com|password","minHours":11,"shareHours":12}'
+```
+
 ### Tạo account chạy nền
 
 Account được tạo **liên tục ở nền** (không phải mỗi lần client gọi). Bật loop bằng `AUTO_REG_LOOP=1`:

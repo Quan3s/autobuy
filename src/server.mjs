@@ -62,6 +62,39 @@ const PROVIDERS = {
   },
 };
 
+// Share máy đã claim: chuyển tiếp sang service claim tương ứng.
+const SHARE_PROVIDERS = {
+  vm: {
+    path: '/share',
+    body: (src) => ({
+      account: src.account,
+      shareHours: src.shareHours ?? src.hours,
+      equipmentId: src.equipmentId,
+      padCode: src.padCode,
+    }),
+  },
+  vs: {
+    path: '/share',
+    body: (src) => ({
+      account: src.account,
+      shareHours: src.shareHours ?? src.hours,
+      equipmentId: src.equipmentId,
+      padCode: src.padCode,
+      proxy: src.proxy,
+    }),
+  },
+  umo: {
+    path: '/share',
+    body: (src) => ({
+      account: src.account,
+      hours: src.hours ?? src.shareHours,
+      instanceIds: src.instanceIds,
+      receiverAccount: src.receiverAccount,
+      proxy: src.proxy,
+    }),
+  },
+};
+
 // Tool đăng ký của từng provider (chạy nền, import account vào pool)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_DIR = process.env.AUTO_BUY_BASE || path.resolve(__dirname, '..', '..');
@@ -353,6 +386,8 @@ app.get('/api', (_req, res) => {
     endpoints: {
       'GET /buy_device?token=&provider=&account=': 'claim 1 máy',
       'POST /claim': '{provider, account}',
+      'POST /share': '{provider: vm|vs|umo, account, hours?, equipmentId?/instanceIds?, receiverAccount?, proxy?} - tạo link/code share',
+      'POST /trial': '{account:"email|password", countryCode?, minHours?, shareHours?, force?} - claim VSPhone trial 11-12h + share link',
       'GET /reg_vm|/reg_vs|/reg_umo?token=&count=': 'reg nền -> pool',
       'POST /reg-loop': '{provider, target, batch, intervalMs, maxRuns} - tự reg nền giữ pool đủ target',
       'GET /reg-loop/:id': 'trạng thái loop',
@@ -411,6 +446,53 @@ async function handleClaim(req, res) {
 
 app.post(['/claim', '/claim-trial', '/buy-cloud'], requireKey, handleClaim);
 app.get('/buy_device', requireKey, handleClaim);
+
+// ---- share máy đã claim (vs -> link /screen/share/<token>, umo -> share code) ----
+app.post(['/share', '/claim-share'], requireKey, async (req, res) => {
+  const src = { ...(req.query || {}), ...(req.body || {}) };
+  const provider = src.provider;
+  const target = SHARE_PROVIDERS[provider];
+  if (!target) return res.status(400).json({ ok: false, error: 'provider chưa hỗ trợ share (vm|vs|umo)' });
+  const account = parseAccount(src);
+  if (!account) return res.status(400).json({ ok: false, error: 'cần account (vs: email|password, umo: email|userId|token)' });
+  try {
+    const cfg = PROVIDERS[provider];
+    const r = await fetch(cfg.url + target.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': cfg.key },
+      body: JSON.stringify(target.body({ ...src, account })),
+      signal: AbortSignal.timeout(Number(process.env.PROVIDER_TIMEOUT_MS || 600000)),
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { raw: text }; }
+    return res.status(r.status).json({ provider, service: cfg.name, ...data });
+  } catch (e) {
+    return res.status(500).json({ ok: false, provider, error: e.message });
+  }
+});
+
+// ---- VSPhone trial 11-12h + share link (forward sang service vsphone) ----
+const VS_TRIAL_URL = (process.env.VS_TRIAL_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
+app.post(['/trial', '/vs-trial'], requireKey, async (req, res) => {
+  const body = { ...(req.query || {}), ...(req.body || {}) };
+  const account = parseAccount(body);
+  if (!account) return res.status(400).json({ ok: false, error: 'cần account (email|password)' });
+  try {
+    const r = await fetch(VS_TRIAL_URL + '/trial', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': process.env.VS_TRIAL_KEY || process.env.API_KEY || DEFAULT_KEY },
+      body: JSON.stringify({ ...body, account }),
+      signal: AbortSignal.timeout(Number(process.env.PROVIDER_TIMEOUT_MS || 600000)),
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { raw: text }; }
+    return res.status(r.status).json({ provider: 'vs', service: 'VSPhone trial', ...data });
+  } catch (e) {
+    return res.status(500).json({ ok: false, provider: 'vs', error: e.message });
+  }
+});
 
 // ---- register ----
 async function handleReg(req, res, provider) {
