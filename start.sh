@@ -105,13 +105,20 @@ ensure_system_deps() {
 
   # Chrome headless-shell có thể thiếu lib hệ thống trên image mới (vd Kaggle):
   # "error while loading shared libraries: libatk-1.0.so.0" -> reg fail vì browser không mở được.
-  if [ -n "${BROWSER_PATH:-}" ] && have ldd && have apt-get; then
+  if [ -n "${BROWSER_PATH:-}" ] && ! "$BROWSER_PATH" --version >/dev/null 2>&1; then
     MISSING="$(ldd "$BROWSER_PATH" 2>/dev/null | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
-    if [ -n "$MISSING" ]; then
-      say "browser thiếu lib: $MISSING - cài..."
+    say "browser không chạy được${MISSING:+ (thiếu: $MISSING)} - thử cài lib..."
+    DEPS="libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3 libnspr4 libx11-xcb1 libxcb1 libxext6 libxi6 libxtst6"
+    if have apt-get; then
       apt-get update -y >/dev/null 2>&1 || true
-      apt-get install -y libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3 libnspr4 libx11-xcb1 libxcb1 libxext6 libxi6 libxtst6 >/dev/null 2>&1 \
-        || say "cài lib browser fail - trong notebook chạy: sudo apt-get install -y libatk1.0-0 libatk-bridge2.0-0 libgbm1 libnss3"
+      apt-get install -y $DEPS >/dev/null 2>&1 \
+        || sudo apt-get install -y $DEPS >/dev/null 2>&1 \
+        || say "cài lib browser fail - trong notebook chạy: sudo apt-get install -y $DEPS"
+    fi
+    if "$BROWSER_PATH" --version >/dev/null 2>&1; then
+      say "browser OK sau khi cài lib"
+    else
+      say "browser VẪN không chạy - reg bằng browser sẽ fail"
     fi
   fi
 }
