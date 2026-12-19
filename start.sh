@@ -47,6 +47,7 @@ PORT="${AUTO_BUY_PORT:-40590}"
 VM_PORT="${VM_PORT:-3001}"
 VS_PORT="${VS_PORT:-3002}"
 UMO_PORT="${UMO_PORT:-3003}"
+BB_PORT="${BB_PORT:-3004}"
 
 say() { printf '[autobuy] %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -174,7 +175,8 @@ install_all() {
   ensure_repo "umo"    "https://github.com/Quan3s/umo.git"    "$BASE/umo"
   ensure_repo "vsphone" "https://github.com/Quan3s/vsphone.git" "$BASE/vsphone"
   ensure_repo "VMOS"   "https://github.com/Quan3s/VMOS.git"   "$BASE/vmos" "--branch feat/claim-trial-api"
-  for d in "$ROOT" "$BASE/vmos" "$BASE/ctvm" "$BASE/ctvs" "$BASE/umo" "$BASE/vsphone"; do
+  ensure_repo "bbcloud" "https://github.com/Quan3s/bbcloud.git" "$BASE/bbcloud"
+  for d in "$ROOT" "$BASE/vmos" "$BASE/ctvm" "$BASE/ctvs" "$BASE/umo" "$BASE/vsphone" "$BASE/bbcloud"; do
     [ -d "$d" ] && install_deps "$d"
   done
   # symlink node_modules dùng chung nếu repo thiếu
@@ -350,8 +352,9 @@ start_all() {
   start_svc ctvm  "$VM_PORT"  "$BASE/ctvm"  "API_KEY=$API_KEY node src/server.js"
   start_svc ctvs  "$VS_PORT"  "$BASE/ctvs"  "API_KEY=$API_KEY node src/server.js"
   start_svc umo   "$UMO_PORT" "$BASE/umo"   "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL node server.mjs"
+  start_svc bbcloud "$BB_PORT" "$BASE/bbcloud" "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL node server.mjs"
   start_svc autobuy "$PORT" "$ROOT" \
-    "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL CT_VM_URL=http://127.0.0.1:$VM_PORT CT_VS_URL=http://127.0.0.1:$VS_PORT CT_UMO_URL=http://127.0.0.1:$UMO_PORT node src/server.mjs"
+    "API_KEY=$API_KEY DATABASE_URL=$DATABASE_URL CT_VM_URL=http://127.0.0.1:$VM_PORT CT_VS_URL=http://127.0.0.1:$VS_PORT CT_UMO_URL=http://127.0.0.1:$UMO_PORT CT_BB_URL=http://127.0.0.1:$BB_PORT node src/server.mjs"
   [ -n "$TUNNEL_MODE" ] && start_tunnel
 }
 
@@ -359,6 +362,7 @@ stop_all() {
   stop_tunnel
   stop_svc autobuy "$PORT"
   stop_svc umo "$UMO_PORT"
+  stop_svc bbcloud "$BB_PORT"
   stop_svc ctvs "$VS_PORT"
   stop_svc ctvm "$VM_PORT"
 }
@@ -366,7 +370,7 @@ stop_all() {
 status_all() {
   local tu; tu="$(cat "$LOGDIR/tunnel.url" 2>/dev/null || true)"
   [ -n "$tu" ] && echo "🔗 tunnel: $tu"
-  for pair in "autobuy:$PORT" "ctvm:$VM_PORT" "ctvs:$VS_PORT" "umo:$UMO_PORT"; do
+  for pair in "autobuy:$PORT" "ctvm:$VM_PORT" "ctvs:$VS_PORT" "umo:$UMO_PORT" "bbcloud:$BB_PORT"; do
     local n="${pair%%:*}" p="${pair##*:}"
     if is_up "$p"; then echo "✅ $n :$p"; else echo "❌ $n :$p"; fi
   done
