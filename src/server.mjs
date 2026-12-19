@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import { ProxyPool } from './proxy-pool.js';
+import * as logbus from './logbus.mjs';
+
+logbus.install();
 
 const DEFAULT_DB = 'postgresql://1fwco54i3d1iphqi.postgres:LEWyO8nzhXYcirNhB_tPIICnbYB1NhWB@1fwco54i3d1iphqi.gateway01.us-east-1.prod.aws.pg.tidbcloud.com:5432/pASYNCTAS';
 const DEFAULT_KEY = 'sk-asynctas';
@@ -498,8 +501,13 @@ app.get('/api', (_req, res) => {
       'GET /auto-reg/:id': 'job status + log',
       'GET /register?provider=': 'lấy account khỏi pool',
       'GET /health': 'trạng thái',
+      'GET /logs?lines=200': 'log gần đây (ring buffer) để debug từ xa',
     },
   });
+});
+
+app.get('/logs', requireKey, (req, res) => {
+  res.json({ ok: true, logs: logbus.tail(req.query.lines || 200) });
 });
 
 app.get('/health', async (_req, res) => {

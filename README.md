@@ -29,6 +29,8 @@ bash start.sh logs umo
 
 ## API
 
+Debug nhanh qua API: `GET /logs?lines=200` (cần API key) trả log gần đây của autobuy (ring buffer 800 dòng, kể cả `[http] ... ABORTED`).
+
 ### Claim
 
 ```bash
