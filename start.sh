@@ -108,17 +108,22 @@ ensure_system_deps() {
   if [ -n "${BROWSER_PATH:-}" ] && ! "$BROWSER_PATH" --version >/dev/null 2>&1; then
     MISSING="$(ldd "$BROWSER_PATH" 2>/dev/null | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
     say "browser không chạy được${MISSING:+ (thiếu: $MISSING)} - thử cài lib..."
-    DEPS="libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3 libnspr4 libx11-xcb1 libxcb1 libxext6 libxi6 libxtst6"
-    if have apt-get; then
-      apt-get update -y >/dev/null 2>&1 || true
-      apt-get install -y $DEPS >/dev/null 2>&1 \
-        || sudo apt-get install -y $DEPS >/dev/null 2>&1 \
-        || say "cài lib browser fail - trong notebook chạy: sudo apt-get install -y $DEPS"
+    DEPS_LOG=/tmp/browser-deps.log
+    : >"$DEPS_LOG"
+    # Cách chuẩn: playwright tự map package theo distro (Ubuntu 24.04 dùng libatk1.0-0t64...).
+    if have npx; then
+      npx -y playwright@1.56.0 install-deps chromium >>"$DEPS_LOG" 2>&1 || true
+    fi
+    if ! "$BROWSER_PATH" --version >/dev/null 2>&1 && have apt-get; then
+      # Fallback: thử lần lượt cả tên thường và tên t64 của từng lib.
+      for p in libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3 libnspr4 libx11-xcb1 libxcb1 libxext6 libxi6 libxtst6; do
+        apt-get install -y "$p" >>"$DEPS_LOG" 2>&1 || apt-get install -y "${p}t64" >>"$DEPS_LOG" 2>&1 || sudo apt-get install -y "$p" >>"$DEPS_LOG" 2>&1 || true
+      done
     fi
     if "$BROWSER_PATH" --version >/dev/null 2>&1; then
       say "browser OK sau khi cài lib"
     else
-      say "browser VẪN không chạy - reg bằng browser sẽ fail"
+      say "browser VẪN không chạy - xem $DEPS_LOG hoặc chạy trong notebook: npx playwright install-deps chromium"
     fi
   fi
 }
