@@ -102,6 +102,18 @@ ensure_system_deps() {
   fi
   [ -n "${BROWSER_PATH:-}" ] && export BROWSER_PATH
   say "browser: ${BROWSER_PATH:-KHÔNG CÓ (fallback: reg có thể fail)}"
+
+  # Chrome headless-shell có thể thiếu lib hệ thống trên image mới (vd Kaggle):
+  # "error while loading shared libraries: libatk-1.0.so.0" -> reg fail vì browser không mở được.
+  if [ -n "${BROWSER_PATH:-}" ] && have ldd && have apt-get; then
+    MISSING="$(ldd "$BROWSER_PATH" 2>/dev/null | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+    if [ -n "$MISSING" ]; then
+      say "browser thiếu lib: $MISSING - cài..."
+      apt-get update -y >/dev/null 2>&1 || true
+      apt-get install -y libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libnss3 libnspr4 libx11-xcb1 libxcb1 libxext6 libxi6 libxtst6 >/dev/null 2>&1 \
+        || say "cài lib browser fail - trong notebook chạy: sudo apt-get install -y libatk1.0-0 libatk-bridge2.0-0 libgbm1 libnss3"
+    fi
+  fi
 }
 
 ensure_proxyfilter() {
