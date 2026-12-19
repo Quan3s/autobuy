@@ -124,6 +124,15 @@ const REG_JOBS = {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
+app.use((req, res, next) => {
+  const t0 = Date.now();
+  const path = String(req.originalUrl || req.url || '').split('?')[0];
+  res.on('finish', () => console.log(`[http] ${req.method} ${path} ${res.statusCode} ${Date.now() - t0}ms`));
+  res.on('close', () => {
+    if (!res.writableEnded) console.log(`[http] ${req.method} ${path} ABORTED ${Date.now() - t0}ms`);
+  });
+  next();
+});
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
 await pool.query(`CREATE TABLE IF NOT EXISTS ${TABLE} (
