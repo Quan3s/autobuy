@@ -35,6 +35,7 @@ const MIN_AGE_SECONDS = {
   vm: Number(process.env.MIN_AGE_VM_SECONDS || 600), // 10 phút
   vs: Number(process.env.MIN_AGE_VS_SECONDS || 5),
   umo: Number(process.env.MIN_AGE_UMO_SECONDS || 5),
+  bb: Number(process.env.MIN_AGE_BB_SECONDS || 5),
 };
 const MIN_REMAINING_SECONDS = Number(process.env.MIN_REMAINING_SECONDS || 300); // còn >5 phút
 
@@ -42,6 +43,7 @@ const TTL_DAYS = {
   vm: Number(process.env.POOL_TTL_VM_DAYS || 15),
   vs: Number(process.env.POOL_TTL_VS_DAYS || 15),
   umo: Number(process.env.POOL_TTL_UMO_DAYS || 7),
+  bb: Number(process.env.POOL_TTL_BB_DAYS || 1),
 };
 const CLEANUP_MS = Number(process.env.POOL_CLEANUP_MS || 10 * 60_000);
 
@@ -64,6 +66,13 @@ const PROVIDERS = {
     name: 'UMOCloud',
     url: process.env.CT_UMO_URL || 'http://127.0.0.1:3003',
     key: process.env.CT_UMO_KEY || process.env.API_KEY || 'sk-asynctas',
+    path: '/claim',
+    body: (account, opts) => ({ account, proxy: opts.proxy || undefined }),
+  },
+  bb: {
+    name: 'BB Cloud',
+    url: process.env.CT_BB_URL || 'http://127.0.0.1:3004',
+    key: process.env.CT_BB_KEY || process.env.API_KEY || 'sk-asynctas',
     path: '/claim',
     body: (account, opts) => ({ account, proxy: opts.proxy || undefined }),
   },
@@ -100,6 +109,16 @@ const SHARE_PROVIDERS = {
       proxy: src.proxy,
     }),
   },
+  bb: {
+    path: '/share',
+    body: (src) => ({
+      account: src.account,
+      hours: src.hours ?? src.shareHours,
+      instanceIds: src.instanceIds,
+      receiverAccount: src.receiverAccount,
+      proxy: src.proxy,
+    }),
+  },
 };
 
 // Tool đăng ký của từng provider (chạy nền, import account vào pool)
@@ -109,6 +128,7 @@ const PROJECTS = {
   vm: process.env.VM_DIR || path.join(BASE_DIR, 'vmos'),
   vs: process.env.VS_DIR || path.join(BASE_DIR, 'vsphone'),
   umo: process.env.UMO_DIR || path.join(BASE_DIR, 'umo'),
+  bb: process.env.BB_DIR || path.join(BASE_DIR, 'bbcloud'),
 };
 const REG_JOBS = {
   vm: {
@@ -124,6 +144,11 @@ const REG_JOBS = {
   umo: {
     cmd: process.env.REG_UMO_CMD || `cd ${PROJECTS.umo} && node umo-claim.mjs --count {count} --pool --out {out}${process.env.UMO_PROXY ? ` --proxy ${process.env.UMO_PROXY}` : ''}`,
     out: () => process.env.REG_UMO_OUT || '/tmp/autobuy-umo.txt',
+    parse: 'email|userId|token',
+  },
+  bb: {
+    cmd: process.env.REG_BB_CMD || `cd ${PROJECTS.bb} && node bbcloud-claim.mjs --register-only --pool --out {out}`,
+    out: () => process.env.REG_BB_OUT || '/tmp/autobuy-bb.txt',
     parse: 'email|userId|token',
   },
 };
@@ -661,7 +686,7 @@ app.get('/register', requireKey, async (req, res) => {
   }
 });
 
-app.get(['/reg_vm', '/reg_vs', '/reg_umo'], requireKey, async (req, res) => {
+app.get(['/reg_vm', '/reg_vs', '/reg_umo', '/reg_bb'], requireKey, async (req, res) => {
   try {
     const provider = req.path.replace('/reg_', '');
     const row = await takeFromPool(provider);

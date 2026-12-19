@@ -134,7 +134,7 @@ curl "http://localhost:40590/reg_umo?token=sk-asynctas"
 ## Hạn trial & cleanup pool
 
 - `expires_at` được lưu khi biết: UMO lấy hạn instance thật (`expTime`), còn lại dùng TTL theo provider.
-- TTL mặc định: `POOL_TTL_VM_DAYS=15`, `POOL_TTL_VS_DAYS=15`, `POOL_TTL_UMO_DAYS=7`.
+- TTL mặc định: `POOL_TTL_VM_DAYS=15`, `POOL_TTL_VS_DAYS=15`, `POOL_TTL_UMO_DAYS=7`, `POOL_TTL_BB_DAYS=1`.
 - Server tự xoá account hết hạn mỗi `POOL_CLEANUP_MS` (mặc định 10 phút), hoặc gọi:
 
 ```bash
@@ -153,6 +153,7 @@ Gateway gọi các service claim riêng (chạy cùng máy hoặc khác máy):
 | vm | `CT_VM_URL` (mặc định `http://127.0.0.1:3001`) | `CT_VM_KEY` | `/claim-trial` |
 | vs | `CT_VS_URL` (`http://127.0.0.1:3002`) | `CT_VS_KEY` | `/claim-trial` |
 | umo | `CT_UMO_URL` (`http://127.0.0.1:3003`) | `CT_UMO_KEY` | `/claim` |
+| bb | `CT_BB_URL` (`http://127.0.0.1:3004`) | `CT_BB_KEY` | `/claim` |
 
 Mỗi service claim tự xử lý captcha/provider tương ứng (ctvm, ctvs, umo).
 
