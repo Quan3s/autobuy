@@ -478,9 +478,13 @@ app.get('/api', (_req, res) => {
 });
 
 app.get('/health', async (_req, res) => {
-  const { rows } = await pool.query(`SELECT provider, COUNT(*)::int AS ready FROM ${TABLE} WHERE status='ready' GROUP BY provider`);
-  const exp = await pool.query(`SELECT COUNT(*)::int AS expired FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at < NOW()`);
-  res.json({ ok: true, active, queued: queue.length, workers: WORKERS, providerTimeoutMs: PROVIDER_TIMEOUT_MS, pool: rows, expired: exp.rows[0]?.expired || 0, ttlDays: TTL_DAYS });
+  try {
+    const { rows } = await pool.query(`SELECT provider, COUNT(*)::int AS ready FROM ${TABLE} WHERE status='ready' GROUP BY provider`);
+    const exp = await pool.query(`SELECT COUNT(*)::int AS expired FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at < NOW()`);
+    res.json({ ok: true, active, queued: queue.length, workers: WORKERS, providerTimeoutMs: PROVIDER_TIMEOUT_MS, pool: rows, expired: exp.rows[0]?.expired || 0, ttlDays: TTL_DAYS });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
 });
 
 app.post('/cleanup', requireKey, async (_req, res) => {
@@ -647,17 +651,25 @@ function formatAccount(row) {
 }
 
 app.get('/register', requireKey, async (req, res) => {
-  const provider = String(req.query.provider || '').trim() || null;
-  const row = await takeFromPool(provider);
-  if (!row) return res.status(503).json({ ok: false, error: 'chưa có account đủ điều kiện (tuổi tối thiểu / còn hạn >5p)' });
-  res.type('text/plain').send(formatAccount(row));
+  try {
+    const provider = String(req.query.provider || '').trim() || null;
+    const row = await takeFromPool(provider);
+    if (!row) return res.status(503).json({ ok: false, error: 'chưa có account đủ điều kiện (tuổi tối thiểu / còn hạn >5p)' });
+    res.type('text/plain').send(formatAccount(row));
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
 });
 
 app.get(['/reg_vm', '/reg_vs', '/reg_umo'], requireKey, async (req, res) => {
-  const provider = req.path.replace('/reg_', '');
-  const row = await takeFromPool(provider);
-  if (!row) return res.status(503).json({ ok: false, error: `pool ${provider} chưa có account đủ điều kiện` });
-  res.type('text/plain').send(formatAccount(row));
+  try {
+    const provider = req.path.replace('/reg_', '');
+    const row = await takeFromPool(provider);
+    if (!row) return res.status(503).json({ ok: false, error: `pool ${provider} chưa có account đủ điều kiện` });
+    res.type('text/plain').send(formatAccount(row));
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
 });
 
 // Tạo account chạy nền liên tục (mặc định BẬT, không cần bật thủ công)

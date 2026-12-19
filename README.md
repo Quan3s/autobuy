@@ -71,7 +71,7 @@ curl -X POST http://localhost:40590/trial \
 
 ### Tạo account chạy nền
 
-Account được tạo **liên tục ở nền** (không phải mỗi lần client gọi). Bật loop bằng `AUTO_REG_LOOP=1`:
+Account được tạo **liên tục ở nền** (không phải mỗi lần client gọi). Loop **bật mặc định**; đặt `AUTO_REG_LOOP=0` để tắt:
 mỗi provider giữ `AUTO_REG_TARGET_<PROVIDER>` account (mặc định 10), chu kỳ `AUTO_REG_INTERVAL_MS`.
 
 Có thể chạy tay 1 job reg hoặc quản lý loop qua API:
