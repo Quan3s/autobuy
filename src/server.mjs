@@ -576,7 +576,10 @@ async function handleClaim(req, res) {
     if (result.ok) return res.json(result);
     // Timeout / không kết nối được -> 504/502 kèm provider + thời gian; lỗi provider trả về giữ 200 như cũ.
     const status = result.code === 'PROVIDER_TIMEOUT' || result.code === 'PROVIDER_UNREACHABLE' ? providerErrorStatus(result) : 200;
-    return res.status(status).json(result);
+    // Lỗi proxy/mạng bên trong service claim (vd curl code 28) -> 502, đừng giả vờ 200.
+    const transportErr = /curl proxy|proxy lỗi|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out/i
+      .test(String(result.error || ''));
+    return res.status(transportErr ? 502 : status).json(result);
   } catch (e) {
     return res.status(500).json({ ok: false, provider, error: e.message });
   }
