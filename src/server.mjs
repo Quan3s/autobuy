@@ -16,6 +16,13 @@ const DATABASE_URL = process.env.DATABASE_URL || DEFAULT_DB;
 const TABLE = process.env.AUTO_BUY_TABLE || 'auto_buy_pool';
 const WORKERS = Math.max(1, Number(process.env.AUTO_BUY_WORKERS || 2));
 
+// Timeout gọi provider (mặc định 10 phút vì claim có thể chạy browser bên provider).
+// Có thể override chung bằng PROVIDER_TIMEOUT_MS hoặc riêng từng provider
+// bằng PROVIDER_TIMEOUT_VM_MS / PROVIDER_TIMEOUT_VS_MS / PROVIDER_TIMEOUT_UMO_MS.
+const PROVIDER_TIMEOUT_MS = Math.max(1000, Number(process.env.PROVIDER_TIMEOUT_MS || 600000));
+// Mặc định KHÔNG retry khi timeout (claim timeout thường tốn kém); bật bằng CLAIM_RETRY_TIMEOUT=1.
+const CLAIM_RETRY_TIMEOUT = process.env.CLAIM_RETRY_TIMEOUT === '1';
+
 // Proxy pool dùng chung cho claim/reg (bật mặc định, PROXY_POOL=0 để tắt).
 const proxyPool = process.env.PROXY_POOL === '0'
   ? null
@@ -188,19 +195,80 @@ function parseAccount(body = {}) {
   return '';
 }
 
-async function claimVia(provider, account, opts = {}) {
-  const cfg = PROVIDERS[provider];
-  if (!cfg) throw new Error(`provider không hợp lệ: ${provider} (vm|vs|umo)`);
-  const res = await fetch(cfg.url + cfg.path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': cfg.key },
-    body: JSON.stringify(cfg.body(account, opts)),
-    signal: AbortSignal.timeout(Number(process.env.PROVIDER_TIMEOUT_MS || 600000)),
-  });
-  const text = await res.text();
+function timeoutFor(provider) {
+  const key = `PROVIDER_TIMEOUT_${String(provider || '').toUpperCase()}_MS`;
+  const raw = process.env[key] || PROVIDER_TIMEOUT_MS;
+  return Math.max(1000, Number(raw) || PROVIDER_TIMEOUT_MS);
+}
+
+class ProviderError extends Error {
+  constructor(message, { provider, service, code, timeoutMs, elapsedMs, cause } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = 'ProviderError';
+    this.provider = provider;
+    this.service = service;
+    this.code = code;
+    this.timeoutMs = timeoutMs;
+    this.elapsedMs = elapsedMs;
+  }
+}
+
+// Biến lỗi fetch (timeout / mất kết nối) thành lỗi có provider, thời gian và mã lỗi rõ ràng.
+function describeFetchError(e, { provider, service, url, timeoutMs, elapsedMs }) {
+  const msg = String(e?.message || '');
+  const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError' || /aborted|timeout/i.test(msg);
+  if (timedOut) {
+    const secs = Math.max(1, Math.round(elapsedMs / 1000));
+    return new ProviderError(
+      `${service || provider} không phản hồi sau ${secs}s (timeout ${Math.round(timeoutMs / 1000)}s) - provider có thể quá tải hoặc kẹt; thử lại sau hoặc tăng PROVIDER_TIMEOUT_MS`,
+      { provider, service, code: 'PROVIDER_TIMEOUT', timeoutMs, elapsedMs, cause: e },
+    );
+  }
+  const reason = e?.cause?.code || e?.code || msg || 'lỗi mạng';
+  return new ProviderError(
+    `không kết nối được ${service || provider} (${url}): ${reason}`,
+    { provider, service, code: 'PROVIDER_UNREACHABLE', timeoutMs, elapsedMs, cause: e },
+  );
+}
+
+// POST JSON tới service upstream, bọc timeout + lỗi thân thiện.
+async function postJson(url, body, { headers = {}, timeoutMs = PROVIDER_TIMEOUT_MS, provider, service } = {}) {
+  const t0 = Date.now();
+  let res;
+  let text;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    text = await res.text();
+  } catch (e) {
+    throw describeFetchError(e, { provider, service, url, timeoutMs, elapsedMs: Date.now() - t0 });
+  }
   let data;
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
-  return { provider, service: cfg.name, status: res.status, ...data };
+  return { res, data, elapsedMs: Date.now() - t0 };
+}
+
+async function claimVia(provider, account, opts = {}) {
+  const cfg = PROVIDERS[provider];
+  if (!cfg) throw new ProviderError(`provider không hợp lệ: ${provider} (vm|vs|umo)`, { provider, code: 'BAD_PROVIDER' });
+  const { res, data, elapsedMs } = await postJson(cfg.url + cfg.path, cfg.body(account, opts), {
+    headers: { 'x-api-key': cfg.key },
+    timeoutMs: timeoutFor(provider),
+    provider,
+    service: cfg.name,
+  });
+  return { provider, service: cfg.name, status: res.status, elapsedMs, ...data };
+}
+
+// Map ProviderError -> HTTP status. Lỗi do provider trả về giữ nguyên hành vi cũ (200 + payload).
+function providerErrorStatus(e) {
+  if (e?.code === 'PROVIDER_TIMEOUT') return 504;
+  if (e?.code === 'PROVIDER_UNREACHABLE') return 502;
+  return 500;
 }
 
 async function savePool(rec) {
@@ -412,7 +480,7 @@ app.get('/api', (_req, res) => {
 app.get('/health', async (_req, res) => {
   const { rows } = await pool.query(`SELECT provider, COUNT(*)::int AS ready FROM ${TABLE} WHERE status='ready' GROUP BY provider`);
   const exp = await pool.query(`SELECT COUNT(*)::int AS expired FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at < NOW()`);
-  res.json({ ok: true, active, queued: queue.length, workers: WORKERS, pool: rows, expired: exp.rows[0]?.expired || 0, ttlDays: TTL_DAYS });
+  res.json({ ok: true, active, queued: queue.length, workers: WORKERS, providerTimeoutMs: PROVIDER_TIMEOUT_MS, pool: rows, expired: exp.rows[0]?.expired || 0, ttlDays: TTL_DAYS });
 });
 
 app.post('/cleanup', requireKey, async (_req, res) => {
@@ -426,13 +494,34 @@ async function handleClaim(req, res) {
   const provider = src.provider;
   const account = parseAccount(src);
   if (!provider || !account) return res.status(400).json({ ok: false, error: 'cần provider và account (email|password)' });
+  if (!PROVIDERS[provider]) return res.status(400).json({ ok: false, error: `provider không hợp lệ: ${provider} (vm|vs|umo)` });
   try {
     const maxAttempts = Math.max(1, Number(process.env.CLAIM_MAX_ATTEMPTS || 3));
     const result = await enqueue(async () => {
       let last = null;
       for (let i = 1; i <= maxAttempts; i++) {
         const proxy = src.proxy || src.claimProxy || proxyPool?.pick() || '';
-        last = await claimVia(provider, account, { claimProxies: src.claimProxies, proxy });
+        try {
+          last = await claimVia(provider, account, { claimProxies: src.claimProxies, proxy });
+        } catch (e) {
+          // Lỗi mạng/timeout: luôn trả về kết quả có cấu trúc, không ném ra ngoài.
+          last = {
+            ok: false,
+            provider,
+            service: e.service || PROVIDERS[provider]?.name,
+            code: e.code || 'PROVIDER_ERROR',
+            error: e.message,
+            timeoutMs: e.timeoutMs,
+            elapsedMs: e.elapsedMs,
+            attempts: i,
+          };
+          const retryable = e.code === 'PROVIDER_UNREACHABLE' || (e.code === 'PROVIDER_TIMEOUT' && CLAIM_RETRY_TIMEOUT);
+          if (!retryable || i === maxAttempts) return last;
+          console.log(`[claim] ${last.code} sau ${last.elapsedMs}ms - thử lại ${i + 1}/${maxAttempts}`);
+          await new Promise((r) => setTimeout(r, 1000 * i));
+          continue;
+        }
+        last.attempts = i;
         if (last.ok) return last;
         const err = String(last.error || '');
         const retryable = /proxy|curl|timeout|3316|ECONN|socket|ENOTFOUND|EAI_AGAIN/i.test(err);
@@ -447,7 +536,10 @@ async function handleClaim(req, res) {
       const [email] = account.split('|');
       await savePool({ provider, email, userId: result.auth?.userId, instanceCode: result.instanceCode, spuName: result.spuName }).catch(() => {});
     }
-    return res.json(result);
+    if (result.ok) return res.json(result);
+    // Timeout / không kết nối được -> 504/502 kèm provider + thời gian; lỗi provider trả về giữ 200 như cũ.
+    const status = result.code === 'PROVIDER_TIMEOUT' || result.code === 'PROVIDER_UNREACHABLE' ? providerErrorStatus(result) : 200;
+    return res.status(status).json(result);
   } catch (e) {
     return res.status(500).json({ ok: false, provider, error: e.message });
   }
@@ -466,18 +558,15 @@ app.post(['/share', '/claim-share'], requireKey, async (req, res) => {
   if (!account) return res.status(400).json({ ok: false, error: 'cần account (vs: email|password, umo: email|userId|token)' });
   try {
     const cfg = PROVIDERS[provider];
-    const r = await fetch(cfg.url + target.path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': cfg.key },
-      body: JSON.stringify(target.body({ ...src, account })),
-      signal: AbortSignal.timeout(Number(process.env.PROVIDER_TIMEOUT_MS || 600000)),
+    const { res: r, data } = await postJson(cfg.url + target.path, target.body({ ...src, account }), {
+      headers: { 'x-api-key': cfg.key },
+      timeoutMs: timeoutFor(provider),
+      provider,
+      service: cfg.name,
     });
-    const text = await r.text();
-    let data;
-    try { data = JSON.parse(text); } catch { data = { raw: text }; }
     return res.status(r.status).json({ provider, service: cfg.name, ...data });
   } catch (e) {
-    return res.status(500).json({ ok: false, provider, error: e.message });
+    return res.status(providerErrorStatus(e)).json({ ok: false, provider, service: PROVIDERS[provider]?.name, code: e.code, error: e.message });
   }
 });
 
@@ -488,18 +577,15 @@ app.post(['/trial', '/vs-trial'], requireKey, async (req, res) => {
   const account = parseAccount(body);
   if (!account) return res.status(400).json({ ok: false, error: 'cần account (email|password)' });
   try {
-    const r = await fetch(VS_TRIAL_URL + '/trial', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': process.env.VS_TRIAL_KEY || process.env.API_KEY || DEFAULT_KEY },
-      body: JSON.stringify({ ...body, account }),
-      signal: AbortSignal.timeout(Number(process.env.PROVIDER_TIMEOUT_MS || 600000)),
+    const { res: r, data } = await postJson(VS_TRIAL_URL + '/trial', { ...body, account }, {
+      headers: { 'x-api-key': process.env.VS_TRIAL_KEY || process.env.API_KEY || DEFAULT_KEY },
+      timeoutMs: PROVIDER_TIMEOUT_MS,
+      provider: 'vs',
+      service: 'VSPhone trial',
     });
-    const text = await r.text();
-    let data;
-    try { data = JSON.parse(text); } catch { data = { raw: text }; }
     return res.status(r.status).json({ provider: 'vs', service: 'VSPhone trial', ...data });
   } catch (e) {
-    return res.status(500).json({ ok: false, provider: 'vs', error: e.message });
+    return res.status(providerErrorStatus(e)).json({ ok: false, provider: 'vs', service: 'VSPhone trial', code: e.code, error: e.message });
   }
 });
 

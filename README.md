@@ -12,6 +12,7 @@ npm start        # mặc định port 40590
 - API key mặc định: **`sk-asynctas`** (đặt `API_KEY` để đổi)
 - DB mặc định: `postgresql://1fwco54i3d1iphqi.postgres:...@...tidbcloud.com:5432/pASYNCTAS`
 - Số worker: `AUTO_BUY_WORKERS` (mặc định 2)
+- Timeout gọi provider: `PROVIDER_TIMEOUT_MS` (mặc định 600000 = 10 phút), override riêng bằng `PROVIDER_TIMEOUT_VM_MS` / `PROVIDER_TIMEOUT_VS_MS` / `PROVIDER_TIMEOUT_UMO_MS`. Khi timeout, API trả `504` kèm `{provider, service, code: "PROVIDER_TIMEOUT", timeoutMs, elapsedMs}` thay vì treo; provider không kết nối được trả `502` (`PROVIDER_UNREACHABLE`). Mặc định không retry khi timeout (`CLAIM_RETRY_TIMEOUT=1` để bật), số lần thử `CLAIM_MAX_ATTEMPTS` (mặc định 3).
 
 ## One-command (A-Z)
 
