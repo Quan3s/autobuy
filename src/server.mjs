@@ -652,7 +652,9 @@ app.get('/auto-reg/:id', requireKey, (req, res) => {
   if (!job) return res.status(404).json({ ok: false, error: 'job không tồn tại' });
   let tail = '';
   try { tail = fs.readFileSync(job.logFile, 'utf8').slice(-4000); } catch { /* ignore */ }
-  res.json({ ok: true, ...job, tail });
+  // Chỉ trả field serializable: job.poll là Timeout -> JSON.stringify sẽ nổ.
+  const { id, provider, count, cmd, out, status, pid, startedAt, finishedAt, exitCode, added, importError } = job;
+  res.json({ ok: true, id, provider, count, cmd, out, status, pid, startedAt, finishedAt, exitCode, added, importError: importError || null, tail });
 });
 
 async function takeFromPool(provider) {
