@@ -105,12 +105,12 @@ const PROJECTS = {
 };
 const REG_JOBS = {
   vm: {
-    cmd: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && node trial-buff.mjs --count {count} --out {out}`,
+    cmd: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && MAIL_PROVIDER=cfmail CF_MAIL_DOMAIN=hquaml.de5.net node trial-buff.mjs --count {count} --out {out}`,
     out: () => process.env.REG_VM_OUT || '/tmp/autobuy-vm.txt',
     parse: 'email|password',
   },
   vs: {
-    cmd: process.env.REG_VS_CMD || `cd ${PROJECTS.vs} && node src/index.js --service vsphone --count {count}`,
+    cmd: process.env.REG_VS_CMD || `cd ${PROJECTS.vs} && MAIL_PROVIDER=cfmail CF_MAIL_DOMAIN=hquaml.de5.net node src/index.js --service vsphone --count {count}`,
     out: () => process.env.REG_VS_OUT || `${PROJECTS.vs}/output/accounts.txt`,
     parse: 'email|password',
   },
