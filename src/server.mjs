@@ -135,7 +135,7 @@ const PROJECTS = {
 };
 const REG_JOBS = {
   vm: {
-    cmd: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && MAIL_PROVIDER=cfmail CF_MAIL_DOMAIN=hquaml.de5.net node trial-buff.mjs --count {count} --out {out}`,
+    cmd: process.env.REG_VM_CMD || `cd ${PROJECTS.vm} && MAIL_PROVIDER=cfmail CF_MAIL_DOMAIN=hquaml.de5.net node trial-buff.mjs --register-only --count {count} --out {out}`,
     out: () => process.env.REG_VM_OUT || '/tmp/autobuy-vm.txt',
     parse: 'email|password',
   },
